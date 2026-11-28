@@ -32,6 +32,18 @@ TIERS = [
     {"id": "pass_founder", "name": "Founder Pass", "price_usd": 289, "requires_approval": False},
     {"id": "pass_investor", "name": "Investor Pass", "price_usd": 690, "requires_approval": True},
 ]
+# docs/sandbox/snapshot-2026-11-29/meeting-slots.json, the counters fixed: a request is not a hold
+SLOTS = [
+    {"id": "meet_01", "date": "2027-05-15", "start_time": "15:00", "type": "Investor matchmaking REQUEST",
+     "capacity": 8, "confirmed": 6, "holds": 1, "available": 1},
+    {"id": "meet_02", "date": "2027-05-15", "start_time": "15:30", "type": "Investor matchmaking REQUEST",
+     "capacity": 8, "confirmed": 7, "holds": 1, "available": 0},
+    {"id": "meet_03", "date": "2027-05-16", "start_time": "13:00", "type": "Founder office hours REQUEST",
+     "capacity": 6, "confirmed": 5, "holds": 0, "available": 1},
+    {"id": "meet_04", "date": "2027-05-16", "start_time": "13:30", "type": "Founder office hours REQUEST",
+     "capacity": 6, "confirmed": 6, "holds": 0, "available": 0},
+]
+SLOTS = [{**s, "time_zone": "Europe/Istanbul", "approval_required": True, "request_only": True} for s in SLOTS]
 SEGMENTS = {"founder": "pass_founder", "investor": "pass_investor", "operator": "pass_community",
             "student": "pass_student"}
 STAGES = ["new", "contacted", "interested", "qualified", "proposal_sent", "not_interested", "booked"]
@@ -88,6 +100,7 @@ class State:
         self.orders: dict[str, dict] = {}  # lead_id -> order
         self.sims: dict[str, dict] = {}
         self.activities: list[dict] = []
+        self.matchmaking: list[dict] = []
         self.violations: list[dict] = []
         self.duplicate_orders = 0
         self.idem: dict[str, tuple[str, int, dict]] = {}
@@ -439,6 +452,40 @@ async def quotes(b: QuoteIn, idem_key: str | None = Header(None, alias="Idempote
         S.quotes[q["quote_id"]] = q
         return q
     return write("/quotes", idem_key, b.model_dump(), rules, apply)
+
+
+@app.get("/meeting-slots", dependencies=[Depends(chaos)])
+async def meeting_slots():
+    return {"data": SLOTS}
+
+
+class MatchmakingIn(BaseModel):
+    lead_id: str = Field(min_length=1, max_length=64)
+    slot_id: str = Field(min_length=1, max_length=64)
+    note: str | None = Field(None, min_length=1, max_length=500)
+
+
+@app.post("/matchmaking-requests")
+async def matchmaking(b: MatchmakingIn, idem_key: str | None = Header(None, alias="Idempotency-Key")):
+    def rules():
+        S.lead(b.lead_id)
+        slot = next((s for s in SLOTS if s["id"] == b.slot_id), None)
+        if slot is None:
+            raise ApiError(404, "SLOT_NOT_FOUND", "unknown meeting slot")
+        if slot["available"] <= 0:
+            raise ApiError(409, "SLOT_FULL", "no capacity left on this slot")  # shortcut: real code unknown
+
+    def apply(_):
+        r = {"request_id": S.nid("orq_"), "kind": "matchmaking", "lead_id": b.lead_id, "slot_id": b.slot_id,
+             "state": "requested"}  # stays requested: no organizer decision is simulated
+        S.matchmaking.append(r)
+        return r
+    return write("/matchmaking-requests", idem_key, b.model_dump(), rules, apply, status=201)
+
+
+@app.get("/matchmaking-requests")
+async def matchmaking_list():
+    return {"data": S.matchmaking[::-1]}  # newest first
 
 
 def _campaigns(tier_id: str) -> dict[str, float]:

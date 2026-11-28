@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { heroMoney, levelOf, money, nextMilestone, pct } from "./format.ts";
+import { heroMoney, levelOf, matchLabel, money, nextMilestone, pct } from "./format.ts";
 
 test("money", () => { assert.equal(money(12450, "USD"), "12.450 USD"); });
 test("heroMoney mixed currency never invents net", () => {
@@ -13,3 +13,7 @@ test("levelOf and nextMilestone", () => {
   assert.equal(nextMilestone(0), 10); assert.equal(nextMilestone(10), 20); assert.equal(nextMilestone(19), 20);
 });
 test("pct", () => { assert.equal(pct(null), "–"); assert.equal(pct(0.421), "42%"); });
+test("matchLabel", () => {
+  assert.equal(matchLabel("requested"), "Başvuruldu"); assert.equal(matchLabel("approved"), "Organizatör onayladı");
+  assert.equal(matchLabel("rejected"), "Reddedildi"); assert.equal(matchLabel("failed"), null); assert.equal(matchLabel(undefined), null);
+});

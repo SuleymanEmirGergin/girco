@@ -240,3 +240,23 @@ def test_probed_refusals_never_give_a_strong_yes_and_the_gate_denies(text):
                                   "Lütfen beni aramayı bırakın.", "Beni rahat bırakın.", "Numaramı silin."])
 def test_more_opt_out_phrasings(text):
     assert keyword_signal(text).intent == "opt_out"
+
+
+def test_call_handoff_template_is_safe_and_makes_no_promises():
+    import re
+    from agent.safety.gate import check_text
+    for lang in ("tr", "en"):
+        for ch in ("whatsapp", "email"):
+            m = fallback_message("call_handoff", ch, lang)
+            assert m != fallback_message("follow_up", ch, lang) and check_text(m) is None
+            assert not re.search(r"\d|[$€₺%]|garanti|guarantee|\{\{price\}\}", m, re.I)
+            assert not re.search(r"satın|buy|purchase|ticket|bilet", m, re.I)
+            assert "?" not in m
+            assert not re.search(r"ayarland|kesinle|confirmed|arranged|scheduled", m, re.I)
+
+
+def test_call_handoff_follow_up_falls_back_to_the_handoff_template():
+    from agent.llm.write import _fb
+    for lang in ("tr", "en"):
+        assert _fb("call_handoff", "follow_up", "whatsapp", lang) == fallback_message("call_handoff", "whatsapp", lang)
+        assert _fb("investor", "follow_up", "whatsapp", lang) == fallback_message("follow_up", "whatsapp", lang)

@@ -410,3 +410,121 @@ async def test_policies_survive_missing_facts():
     respx.get(url__regex=rf"{BASE}/(event|campaigns|faq|agenda)").mock(return_value=httpx.Response(500))
     pol = await HttpSandbox(BASE, "k", epoch=EPOCH).get_policies()
     assert pol["facts"] == "" and pol["not_guaranteed"] == []
+
+
+@respx.mock
+async def test_end_call_sends_disposition_drops_the_live_session_and_swallows_409(sb):
+    end = respx.post(f"{BASE}/simulations/sim_1/end").mock(side_effect=[
+        httpx.Response(200, json={}), err(409, "SIMULATION_NOT_ACTIVE")])
+    sb._live_sim["lead_001"] = "sim_1"
+    assert await sb.end_call("lead_001", "sim_1", "follow_up_requested", "k|end") is None
+    assert body(end) == {"disposition": "follow_up_requested"}
+    assert end.calls.last.request.headers["Idempotency-Key"] == "k|end" and "lead_001" not in sb._live_sim
+    assert await sb.end_call("lead_001", "sim_1", "completed", "k2|end") is None  # already ended
+    assert end.call_count == 2
+
+
+@respx.mock
+async def test_meeting_slots_and_matchmaking_requests_are_read(sb):
+    slot = {"id": "meet_01", "date": "2027-05-15", "start_time": "15:00", "time_zone": "Europe/Istanbul",
+            "type": "Investor matchmaking REQUEST", "capacity": 8, "available": 1, "request_only": True}
+    respx.get(f"{BASE}/meeting-slots").mock(return_value=httpx.Response(200, json={"data": [slot]}))
+    assert await sb.list_meeting_slots() == [{"slot_id": "meet_01", "type": "Investor matchmaking REQUEST",
+                                              "date": "2027-05-15", "start_time": "15:00", "available": 1}]
+    respx.get(f"{BASE}/matchmaking-requests").mock(return_value=httpx.Response(200, json={"data": [
+        {"request_id": "orq_1", "lead_id": "lead_001", "slot_id": "meet_01", "state": "approved"},
+        {"id": "orq_2", "lead_id": "lead_002", "slot_id": "meet_03", "status": "rejected"}]}))
+    assert await sb.list_matchmaking_requests() == [
+        {"request_id": "orq_1", "lead_id": "lead_001", "slot_id": "meet_01", "state": "approved"},
+        {"request_id": "orq_2", "lead_id": "lead_002", "slot_id": "meet_03", "state": "rejected"}]
+
+
+@respx.mock
+@pytest.mark.parametrize("answer,expected", [
+    ({"request_id": "orq_1", "kind": "matchmaking", "state": "requested"},
+     {"request_id": "orq_1", "state": "requested"}),
+    ({"id": "orq_2", "status": "pending"}, {"request_id": "orq_2", "state": "pending"}),
+    ({"id": "orq_3"}, {"request_id": "orq_3", "state": "requested"}),
+])
+async def test_request_matchmaking_reads_either_shape(sb, answer, expected):
+    route = respx.post(f"{BASE}/matchmaking-requests").mock(return_value=httpx.Response(201, json=answer))
+    assert await sb.request_matchmaking("lead_001", "meet_01", "founder, Berlin", "k|mm") == expected
+    assert body(route) == {"lead_id": "lead_001", "slot_id": "meet_01", "note": "founder, Berlin"}
+    assert route.calls.last.request.headers["Idempotency-Key"] == "k|mm"
+
+
+@respx.mock
+async def test_request_matchmaking_without_an_id_is_fatal(sb):
+    respx.post(f"{BASE}/matchmaking-requests").mock(return_value=httpx.Response(201, json={"state": "requested"}))
+    with pytest.raises(SandboxFatal):
+        await sb.request_matchmaking("lead_001", "meet_01", "n", "k")
+
+
+@respx.mock
+async def test_upsert_crm_fields_go_last_allow_listed_and_a_refusal_keeps_notes_and_stage(sb):
+    respx.post(f"{BASE}/activities").mock(return_value=httpx.Response(201, json={"activity_id": "a"}))
+    patch = respx.patch(f"{BASE}/leads/lead_001").mock(side_effect=[
+        httpx.Response(200, json={}), httpx.Response(200, json={}), err(422, "VALIDATION_ERROR")])
+    fields = {"next_action": "send quote", "budget_usd": 300.0, "preferred_language": "tr-TR",
+              "key_objection": "price", "deal_stage": "booked", "notes": "x"}
+    assert await sb.upsert_crm("lead_001", "offered", "day 3", "q", "k", fields=fields) is None
+    assert [json.loads(c.request.content) for c in patch.calls] == [
+        {"notes": "day 3"}, {"deal_stage": "proposal_sent"},
+        {"next_action": "send quote", "budget_usd": 300.0, "preferred_language": "tr-TR", "key_objection": "price"}]
+    assert patch.calls.last.request.headers["Idempotency-Key"] == "k|fields"
+
+
+@respx.mock
+@pytest.mark.parametrize("fields,sent", [
+    ({"next_action": "x" * 600, "key_objection": "y" * 501}, {"next_action": "x" * 500, "key_objection": "y" * 500}),
+    ({"next_action": "", "key_objection": None, "budget_usd": 300}, {"budget_usd": 300}),
+    ({"budget_usd": True}, None),
+    ({"budget_usd": -1}, None),
+    ({"budget_usd": 1e8}, None),
+    ({"budget_usd": "300"}, None),
+    ({"budget_usd": 0, "preferred_language": "tr"}, {"budget_usd": 0, "preferred_language": "tr"}),
+    ({"preferred_language": "tr-TR"}, {"preferred_language": "tr-TR"}),
+    ({"preferred_language": "Turkish"}, None),
+    ({"preferred_language": "tr_tr"}, None),
+    ({"notes": "x", "deal_stage": "booked"}, None),
+])
+async def test_upsert_crm_fields_are_cut_to_the_openapi_limits_or_dropped(sb, fields, sent):
+    respx.post(f"{BASE}/activities").mock(return_value=httpx.Response(201, json={"activity_id": "a"}))
+    patch = respx.patch(f"{BASE}/leads/lead_001").mock(return_value=httpx.Response(200, json={}))
+    await sb.upsert_crm("lead_001", "won", "n", None, "k", fields=fields)  # won: no stage call
+    extra = [json.loads(c.request.content) for c in patch.calls][1:]
+    assert extra == ([sent] if sent else [])
+
+
+@respx.mock
+@pytest.mark.parametrize("note,sent", [("", None), ("n" * 600, "n" * 500)])
+async def test_request_matchmaking_sends_a_note_only_when_there_is_one(sb, note, sent):
+    route = respx.post(f"{BASE}/matchmaking-requests").mock(return_value=httpx.Response(201, json={"id": "o"}))
+    await sb.request_matchmaking("lead_001", "meet_01", note, "k")
+    assert body(route) == {"lead_id": "lead_001", "slot_id": "meet_01", **({"note": sent} if sent else {})}
+
+
+@respx.mock
+@pytest.mark.parametrize("answer", [err(404, "SIMULATION_NOT_FOUND"), err(422, "SOMETHING")])
+async def test_end_call_swallows_not_found_and_unprocessable(sb, answer):
+    respx.post(f"{BASE}/simulations/sim_1/end").mock(return_value=answer)
+    assert await sb.end_call("lead_001", "sim_1", "completed", "k") is None
+
+
+@respx.mock
+async def test_end_call_reraises_401_and_rejects_an_unknown_disposition(sb):
+    end = respx.post(f"{BASE}/simulations/sim_1/end").mock(return_value=err(401, "UNAUTHENTICATED"))
+    with pytest.raises(SandboxFatal) as e:
+        await sb.end_call("lead_001", "sim_1", "completed", "k")
+    assert e.value.status == 401
+    with pytest.raises(ValueError):
+        await sb.end_call("lead_001", "sim_1", "hung_up", "k2")
+    assert end.call_count == 1
+
+
+@respx.mock
+async def test_end_call_keeps_a_newer_live_session(sb):
+    respx.post(f"{BASE}/simulations/sim_1/end").mock(return_value=httpx.Response(200, json={}))
+    sb._live_sim["lead_001"] = "sim_2"
+    await sb.end_call("lead_001", "sim_1", "completed", "k")
+    assert sb._live_sim == {"lead_001": "sim_2"}

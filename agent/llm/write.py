@@ -44,8 +44,10 @@ _FALLBACK_GOAL = {"offer": "offer", "confirm_order": "confirm", "human_message":
 
 
 def _fb(goal: str, action_type: str, channel: str, lang: str) -> str:
-    # the action type picks the template kind; only "ask" uses the goal, so a follow-up never becomes a price offer
-    return fallback_message(goal if action_type == "ask" else _FALLBACK_GOAL.get(action_type, "follow_up"), channel, lang)
+    # the action type picks the template kind; only "ask" and the post-call handoff use the goal, so a follow-up
+    # never becomes a price offer
+    kind = goal if action_type == "ask" or goal == "call_handoff" else _FALLBACK_GOAL.get(action_type, "follow_up")
+    return fallback_message(kind, channel, lang)
 
 
 def is_mixed(text: str) -> bool:

@@ -11,7 +11,7 @@ import { Pill } from "@/components/ui/Pill";
 import { StatusChip } from "@/components/ui/StatusChip";
 import { getLead } from "@/lib/db";
 import { isReadonly } from "@/lib/env";
-import { pct } from "@/lib/format";
+import { matchLabel, pct } from "@/lib/format";
 import { releaseLead, sendHumanMessage, takeLead } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -22,7 +22,8 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
   const { id } = await params; // Next already decodes route params
   const data = await getLead(id);
   if (!data) notFound();
-  const { lead, snaps, decision, brief, timeline, commands, consents } = data;
+  const { lead, snaps, decision, brief, timeline, commands, consents, match } = data;
+  const matchState = matchLabel(match?.state);
   const ro = isReadonly();
   const human = lead.owner === "human";
   const channels = consents.filter((c) => c.state === "ok").map((c) => c.channel);
@@ -97,6 +98,15 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
               </ul>
             )}
           </Card>
+          {match && matchState && (
+            <Card title="Eşleşme başvurusu">
+              <div className="mb-2 flex flex-wrap items-center gap-2">
+                <span className="t14">{match.slot_type ?? "–"}</span>
+                <Pill tone={match.state === "approved" ? "accent" : "muted"}>{matchState}</Pill>
+              </div>
+              <p className="t13 text-dim">Başvurudur, kesinleşmiş görüşme değildir.</p>
+            </Card>
+          )}
           <Card title="Devir brifingi">
             {brief ? <p className="whitespace-pre-wrap leading-relaxed">{brief.body}</p> : <div className="text-dim">Brifing henüz üretilmedi.</div>}
           </Card>

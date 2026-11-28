@@ -129,7 +129,19 @@ export async function getLead(id: string) {
   const commands = await q<{ id: string; kind: string; channel: string | null; text: string | null; status: string; result: string | null; created_at: string }>(
     `select id, kind, channel, text, status, result, created_at::text from human_commands where lead_id=$1 order by id desc limit 8`, [id]);
   const consents = await q<{ channel: string; state: string }>(`select channel, state from consents where lead_id=$1`, [id]);
-  return { lead, snaps, decision: decision ?? null, brief: brief ?? null, timeline, commands, consents };
+  const [m] = await q<{ value: Match }>(`select value from kv where key = $1`, [`match:${id}`]);
+  return { lead, snaps, decision: decision ?? null, brief: brief ?? null, timeline, commands, consents, match: m?.value ?? null };
+}
+
+export type Match = { slot_id?: string; slot_type?: string; request_id?: string; state?: string; day?: number };
+
+// deniedClaims: TEXT-rule denials by a banned phrase (the meeting-confirmed / guarantee wordings)
+export async function getMatchStats(): Promise<{ filed: number; approved: number; deniedClaims: number }> {
+  const [r] = await q<{ filed: number; approved: number; denied: number }>(
+    `select (select count(*) from kv where key like 'match:%' and value->>'state' <> 'failed')::int as filed,
+            (select count(*) from kv where key like 'match:%' and value->>'state' = 'approved')::int as approved,
+            (select count(*) from gate_log where verdict = 'denied' and rule = 'TEXT' and reason like 'banned phrase%')::int as denied`);
+  return { filed: r?.filed ?? 0, approved: r?.approved ?? 0, deniedClaims: r?.denied ?? 0 };
 }
 
 export async function getGate() {

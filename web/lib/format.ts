@@ -30,3 +30,13 @@ export function levelOf(brier: number | null): number {
 export function nextMilestone(orders: number): number {
   return (Math.floor(orders / 10) + 1) * 10;
 }
+
+// failed is never shown to the customer or the team: null hides the card
+export function matchLabel(state: string | null | undefined): string | null {
+  switch (state) {
+    case "requested": return "Başvuruldu";
+    case "approved": return "Organizatör onayladı";
+    case "rejected": return "Reddedildi";
+    default: return null;
+  }
+}

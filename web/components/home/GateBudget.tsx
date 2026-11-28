@@ -1,16 +1,17 @@
 import Link from "next/link";
 import { Icon } from "@/components/ui/Icon";
-import type { getGate } from "@/lib/db";
+import { getMatchStats, type getGate } from "@/lib/db";
 
 type Gate = Awaited<ReturnType<typeof getGate>>;
 const CAP = 130, WARN = 104;
 const usd = (v: number, d = 2) => `$${v.toLocaleString("tr-TR", { minimumFractionDigits: d, maximumFractionDigits: d })}`;
 const card = "rounded-[20px] bg-card p-6 shadow-[0_1px_0_rgba(0,0,0,.03),0_0_0_1px_var(--line)]";
 
-export function GateCard({ gate, denied }: { gate: Gate; denied: number }) {
+export async function GateCard({ gate, denied }: { gate: Gate; denied: number }) {
   const ok = gate.brokenAt === null && gate.headOk;
   const rules = gate.byRule.slice(0, 4).map((r) => ({ rule: r.rule ?? "diğer", n: Number(r.n) || 0 }));
   const max = Math.max(1, ...rules.map((r) => r.n));
+  const match = await getMatchStats();
   return (
     <section className={card}>
       <div className="flex items-baseline justify-between">
@@ -36,6 +37,7 @@ export function GateCard({ gate, denied }: { gate: Gate; denied: number }) {
           </div>
         ))}
       </div>
+      <p className="t13 mt-4 font-medium text-dim">Söz yerine başvuru: {match.filed} · reddedilen iddia: {match.deniedClaims}</p>
     </section>
   );
 }

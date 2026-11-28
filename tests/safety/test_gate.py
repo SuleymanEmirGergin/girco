@@ -319,3 +319,61 @@ def test_approved_action_cannot_be_built_outside_gate():
 ])
 def test_confirm_denied_on_negated_or_deflected_yes(text):
     assert rule(check_confirm(text)) == "ORDER", text
+
+
+def handoff(goal="call_handoff", channel="whatsapp", text=None):
+    return ProposedAction(lead_id="L1", action_type="follow_up", channel=channel, goal=goal, ticket_type=None,
+                          source="agent", text=text, decision_id=8)
+
+
+AFTER_CALL = dict(last_touch_type="call", last_touch_day=5, sim_day=5)
+
+
+def test_call_handoff_skips_min_gap_same_day_after_a_call():
+    assert isinstance(check(handoff(), ctx(**AFTER_CALL), cfg), ApprovedAction)
+
+
+def test_call_handoff_exception_is_that_narrow():
+    assert rule(check(handoff(), ctx(**{**AFTER_CALL, "last_touch_type": "follow_up"}), cfg)) == "MIN_GAP"  # 2nd
+    assert rule(check(handoff(goal="budget"), ctx(**AFTER_CALL), cfg)) == "MIN_GAP"
+    assert rule(check(handoff(), ctx(last_touch_type="call", last_touch_day=4, sim_day=5), cfg)) == "MIN_GAP"
+    assert rule(check(handoff(), ctx(**{**AFTER_CALL, "last_touch_type": None}), cfg)) == "MIN_GAP"
+    assert rule(check(handoff(), ctx(**{**AFTER_CALL, "last_touch_type": "human_message"}), cfg)) == "MIN_GAP"
+    # an ordinary follow_up or ask the same day as a call is still too soon
+    assert rule(check(act("follow_up"), ctx(**AFTER_CALL), cfg)) == "MIN_GAP"
+    assert rule(check(act("ask"), ctx(**AFTER_CALL), cfg)) == "MIN_GAP"
+    offer = ProposedAction(**{**handoff().model_dump(), "action_type": "offer"})
+    assert rule(check(offer, ctx(**AFTER_CALL), cfg)) == "MIN_GAP"
+
+
+def test_call_handoff_keeps_every_other_rule():
+    assert rule(check(handoff(channel="email"), ctx(**AFTER_CALL, consents={"email": "opted_out"}), cfg)) == "CONSENT"
+    assert rule(check(handoff(), ctx(**AFTER_CALL, touches=cfg.MAX_TOUCHES), cfg)) == "TOUCH_CAP"
+    assert rule(check(handoff(), ctx(**AFTER_CALL, lead_status="opted_out"), cfg)) == "LEAD_STATE"
+    assert rule(check(handoff(), ctx(**AFTER_CALL, kill_file_present=True), cfg)) == "KILL"
+    assert rule(check(handoff(text="Your meeting is confirmed."), ctx(**AFTER_CALL), cfg)) == "TEXT"
+
+
+@pytest.mark.parametrize("text", ["Görüşmeniz ayarlandı.", "Görüşmeniz kesinleşti!", "Toplantınız onaylandı",
+                                  "Your meeting is confirmed.", "The meeting is arranged", "meeting is scheduled",
+                                  "A meeting has been arranged for you", "Toplantınız ayarlandı",
+                                  "Your meeting has been confirmed"])
+def test_meeting_claims_denied(text):
+    assert check_text(text).rule == "TEXT"
+
+
+async def test_gate_context_last_touch_type(adb_conn):
+    from agent.db import gate_context
+    await adb_conn.execute("insert into leads (lead_id) values ('L1')")
+    assert (await gate_context(adb_conn, "L1", 5, False)).last_touch_type is None
+
+    async def decide(action_type, status):
+        await adb_conn.execute("insert into decisions (lead_id, sim_day, action_type, status) values ('L1', 5, %s, %s)",
+                               (action_type, status))
+    await decide("call", "done")
+    await decide("confirm_order", "done")  # not a touch
+    await decide("follow_up", "denied")   # never sent
+    await decide("wait", "done")
+    assert (await gate_context(adb_conn, "L1", 5, False)).last_touch_type == "call"
+    await decide("follow_up", "done")
+    assert (await gate_context(adb_conn, "L1", 5, False)).last_touch_type == "follow_up"

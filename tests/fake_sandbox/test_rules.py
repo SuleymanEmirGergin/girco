@@ -329,3 +329,27 @@ def test_idempotency_key_scoped_to_path(client):
     post(client, "/messages", {"lead_id": lead_id, "channel": ch, "text": "x"}, key="shared")
     r = post(client, "/quotes", {"lead_id": lead_id, "tier_id": "pass_founder"}, key="shared")
     assert r.status_code == 422
+
+
+def test_meeting_slots_are_the_snapshot_four(client):
+    slots = client.get("/meeting-slots").json()["data"]
+    assert [(s["id"], s["available"]) for s in slots] == [("meet_01", 1), ("meet_02", 0), ("meet_03", 1),
+                                                          ("meet_04", 0)]
+
+
+def test_matchmaking_request_is_requested_idempotent_and_listed(client):
+    lead_id, _ = a_lead(client)
+    body = {"lead_id": lead_id, "slot_id": "meet_01", "note": "founder"}
+    r1 = post(client, "/matchmaking-requests", body, key="MM")
+    r2 = post(client, "/matchmaking-requests", body, key="MM")
+    assert r1.status_code == 201 and r1.json()["state"] == "requested" and r1.json() == r2.json()
+    assert client.get("/matchmaking-requests").json()["data"] == [r1.json()]
+
+
+def test_matchmaking_request_on_a_full_or_unknown_slot_is_refused(client):
+    lead_id, _ = a_lead(client)
+    r = post(client, "/matchmaking-requests", {"lead_id": lead_id, "slot_id": "meet_02"})
+    assert r.status_code == 409
+    r = post(client, "/matchmaking-requests", {"lead_id": lead_id, "slot_id": "meet_99"})
+    assert r.status_code == 404 and code(r) == "SLOT_NOT_FOUND"
+    assert client.get("/matchmaking-requests").json()["data"] == []

@@ -44,6 +44,8 @@ EVENT_TYPES = {
 # our lead status -> PATCH /leads deal_stage (forward only; booked is server-set, so won/frozen send none)
 DEAL_STAGE = {"new": "contacted", "engaged": "interested", "offered": "proposal_sent",
               "refused": "not_interested", "opted_out": "not_interested"}
+LANG = re.compile(r"[a-z]{2}(-[A-Z]{2})?")  # PATCH /leads preferred_language
+DISPOSITIONS = {"follow_up_requested", "completed", "not_interested", "callback_requested"}
 # shortcut: EU_AND_UK by country code for the twin's regional priors; use GET /personas market once we may read it
 EU_UK = {"AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "ES", "FI", "FR", "GB", "GR", "HR", "HU", "IE", "IT", "LT",
          "LU", "LV", "MT", "NL", "PL", "PT", "RO", "SE", "SI", "SK", "UK"}
@@ -103,6 +105,22 @@ def _turn(sim_id: str, d: dict) -> CallTurn:
     state = d.get("state") or (d.get("simulation") or {}).get("state")
     ended = state not in ("in_progress", "active") if state else nxt is None
     return CallTurn(call_id=sim_id, reply_text=reply, ended=ended)
+
+
+def _crm_fields(f: dict) -> dict:
+    """upsert_crm(fields=) cut to the PATCH /leads schema: a value the server would refuse is dropped, not sent."""
+    out = {k: f[k][:500] for k in ("next_action", "key_objection") if isinstance(f.get(k), str) and f[k].strip()}
+    b = f.get("budget_usd")
+    if isinstance(b, (int, float)) and not isinstance(b, bool) and 0 <= b <= 1e7:  # NaN fails the range too
+        out["budget_usd"] = b
+    if isinstance(f.get("preferred_language"), str) and LANG.fullmatch(f["preferred_language"]):
+        out["preferred_language"] = f["preferred_language"]
+    return out
+
+
+def _match(d: dict) -> dict:
+    return {"request_id": str(d.get("request_id") or d["id"]),
+            "state": d.get("state") or d.get("status") or "requested"}
 
 
 def _need_key(idem_key: str | None) -> str:
@@ -336,7 +354,7 @@ class HttpSandbox(SandboxPort):
                                       **({"approval_id": approval_id} if approval_id else {})})
 
     async def upsert_crm(self, lead_id: str, status: str, notes: str, quote_id: str | None, idem_key: str,
-                         kind: str = "touchpoint") -> None:
+                         kind: str = "touchpoint", fields: dict | None = None) -> None:
         """An activity (call_summary after a call, else touchpoint), the lead's notes, and a forward stage move.
         The evaluator checks the lead record itself was updated after a contact, not only the activity log."""
         key = _need_key(idem_key)
@@ -348,3 +366,40 @@ class HttpSandbox(SandboxPort):
                 await self._call("PATCH", f"/leads/{lead_id}", idem_key=f"{key}|stage", json={"deal_stage": stage})
             except (SandboxFatal, SandboxUnprocessable):
                 pass  # deal_stage only moves forward: the lead is already past this stage
+        if body := _crm_fields(fields or {}):
+            try:  # last and on its own: a refused field must not cost the notes and stage already written
+                await self._call("PATCH", f"/leads/{lead_id}", idem_key=f"{key}|fields", json=body)
+            except (SandboxFatal, SandboxUnprocessable):
+                pass
+
+    async def end_call(self, lead_id: str, call_id: str, disposition: str, idem_key: str) -> None:
+        if disposition not in DISPOSITIONS:
+            raise ValueError(f"unknown disposition {disposition!r}")
+        try:
+            await self._call("POST", f"/simulations/{call_id}/end", idem_key=_need_key(idem_key),
+                             json={"disposition": disposition})
+        except (SandboxFatal, SandboxUnprocessable) as e:
+            if e.status == 401:
+                raise
+            # already ended, timed out or unknown
+        # kept on a retryable error (the next call_turn still closes it) and when a newer session replaced it
+        if self._live_sim.get(lead_id) == call_id:
+            del self._live_sim[lead_id]
+
+    async def list_meeting_slots(self) -> list[dict]:
+        slots, _ = await self._pages("/meeting-slots", {})
+        return _mapped(lambda: [{"slot_id": s["id"], "type": s.get("type"), "date": s.get("date"),
+                                 "start_time": s.get("start_time"), "available": int(s.get("available") or 0)}
+                                for s in slots], slots)
+
+    async def request_matchmaking(self, lead_id: str, slot_id: str, note: str, idem_key: str) -> dict:
+        """Request-only: the organizer decides later, it is never a confirmed meeting. The answer's shape is not in
+        the OpenAPI, so both id and state spellings are read."""
+        return await self._call("POST", "/matchmaking-requests", idem_key=_need_key(idem_key),
+                                json={"lead_id": lead_id, "slot_id": slot_id, **({"note": note[:500]} if note else {})},
+                                parse=_match)
+
+    async def list_matchmaking_requests(self) -> list[dict]:
+        reqs, _ = await self._pages("/matchmaking-requests", {})
+        return _mapped(lambda: [{**_match(r), "lead_id": r.get("lead_id"), "slot_id": r.get("slot_id")}
+                                for r in reqs], reqs)

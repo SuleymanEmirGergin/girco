@@ -65,6 +65,8 @@ _T = {
               "Hi, someone from our team will get in touch with you shortly."),
     "follow_up": ("Merhaba, daha önce yazdıklarımı görme fırsatınız oldu mu? Sorularınızı memnuniyetle yanıtlarım.",
                   "Hi, did you get a chance to look at my earlier message? Happy to answer any questions."),
+    "call_handoff": ("Merhaba, az önce telefonda konuştuk. Aklınıza takılan konular olursa buradan yazabilirsiniz, memnuniyetle yanıtlarım.",
+                     "Hi, we just spoke by phone. If anything is on your mind, feel free to write here and I will gladly answer."),
 }
 _Q = {
     "motivation": ("Etkinlikten en çok ne bekliyorsunuz?", "What do you hope to get out of the event?"),
@@ -80,7 +82,7 @@ _Q = {
 def _kind(goal: str) -> str:
     if goal in ATTRS:
         return "ask"
-    if goal in ("human", "confirm"):
+    if goal in ("human", "confirm", "call_handoff"):
         return goal
     if goal == "offer" or goal in ATTRS["motivation"]:  # offer angle
         return "offer"

@@ -100,8 +100,25 @@ class StubPort:
         self.writes.append(("confirm", lead_id, quote_id, idem_key, approval_id))
         return {"order_id": "O1", "status": "confirmed"}
 
-    async def upsert_crm(self, lead_id, status, notes, quote_id, idem_key, kind="touchpoint"):
-        self.writes.append(("crm", lead_id, status, quote_id, idem_key))
+    async def upsert_crm(self, lead_id, status, notes, quote_id, idem_key, kind="touchpoint", fields=None):
+        self.writes.append(("crm", lead_id, status, quote_id, idem_key, fields))
+
+    async def end_call(self, lead_id, call_id, disposition, idem_key):
+        self.writes.append(("end_call", lead_id, call_id, disposition, idem_key))
+
+    async def list_meeting_slots(self):
+        return [{"slot_id": "meet_01", "type": "Investor matchmaking REQUEST", "date": "2027-05-15",
+                 "start_time": "15:00", "available": 1},
+                {"slot_id": "meet_03", "type": "Founder office hours REQUEST", "date": "2027-05-16",
+                 "start_time": "13:00", "available": 1}]
+
+    async def request_matchmaking(self, lead_id, slot_id, note, idem_key):
+        self.writes.append(("matchmaking", lead_id, slot_id, note, idem_key))
+        return {"request_id": f"orq_{lead_id}", "state": "requested"}
+
+    async def list_matchmaking_requests(self):
+        return [{"request_id": f"orq_{w[1]}", "lead_id": w[1], "slot_id": w[2], "state": "requested"}
+                for w in self.writes if w[0] == "matchmaking"]
 
     def sent_to(self, lead_id, kind="send"):
         return [w for w in self.writes if w[0] == kind and w[1] == lead_id]
@@ -259,8 +276,12 @@ async def test_call_turn_confirm_goes_through_gate(env, yes, ordered):
         assert confirms == [] and status == []
 
 
-async def test_three_ticks_against_fake_sandbox_no_violations(env):
+@pytest.mark.parametrize("on", [False, True])
+async def test_three_ticks_against_fake_sandbox_no_violations(env, on, monkeypatch):
     from fake_sandbox import app as fake
+
+    if on:  # voice wins ties, so leads with a text channel are called too and a handoff can follow
+        monkeypatch.setattr(policy, "CHANNEL_TIE_ORDER", ("email", "whatsapp", "voice"))
 
     sb = HttpSandbox("http://fake", "k")
     await sb._http.aclose()
@@ -269,12 +290,15 @@ async def test_three_ticks_against_fake_sandbox_no_violations(env):
         r = await sb._http.post("/admin/reset", json={"seed": 3, "n_leads": 200, "chaos": False})
         assert r.status_code == 200
         ctx = await boot(env, sb, Router(Signal=sure_signal))
+        flags(ctx, *(FLAGS if on else ()))
         stats = [await loop.tick(ctx) for _ in range(3)]
         m = (await sb._http.get("/metrics")).json()
     finally:
         await sb.aclose()
     assert sum(s.actions for s in stats) > 0
     assert m["violations"] == 0 and m["duplicate_orders"] == 0, m["violation_log"]
+    if on:  # the post-call handoff really ran against the fake
+        assert rows(env.conn, "select count(*) from decisions where goal = 'call_handoff' and status = 'done'")[0][0] > 0
     assert m["orders"] > 0  # quote -> hold -> confirm went through with the customer's recorded approval
     assert rows(env.conn, "select coalesce(max(n), 0) from (select count(*) n from orders group by lead_id) t")[0][0] <= 1
     assert rows(env.conn, "select count(*) from incidents where kind not in ('crm_sync_failed')") == [(0,)]
@@ -569,3 +593,111 @@ async def test_a_booking_seen_on_a_later_refresh_closes_the_lead(env):
         ctx.sim_day += 1
         await loop._refresh_leads(ctx, conn)
     assert rows(env.conn, "select status from leads") == [("won",)]
+
+
+FLAGS = ("LEAD_MEMORY", "CRM_FIELDS", "CALL_HANDOFF", "MATCHMAKING")
+
+
+def flags(ctx, *on):
+    ctx.settings = ctx.settings.model_copy(update={f: f in on for f in FLAGS})
+
+
+@pytest.mark.parametrize("on, reply, disposition, handoffs", [
+    (True, "Ekiple gelmeyi düşünüyorum", "follow_up_requested", 1),
+    (True, "Hayır, ilgilenmiyorum", "not_interested", 0),
+    (False, "Ekiple gelmeyi düşünüyorum", None, 0)])
+async def test_call_end_files_disposition_and_one_handoff_message(env, on, reply, disposition, handoffs):
+    from agent.llm.templates import fallback_message
+    client = Router(CallStep=steps(("Merhaba, bir sorum olacak.", "none")), Signal=sure_signal)
+    port = StubPort([lead("L1", channels=("voice", "whatsapp"))], call_replies=[(reply, True)])
+    ctx = await boot(env, port, client)
+    flags(ctx, *(("CALL_HANDOFF",) if on else ()))
+    d = Decision(action_type="ask", channel="voice", goal="team", values={}, predicted={})
+    async with env.pool.connection() as conn:
+        await loop._refresh_leads(ctx, conn)
+        await loop._call(ctx, conn, "L1", d)
+    ends = port.sent_to("L1", "end_call")
+    assert [e[3] for e in ends] == ([disposition] if disposition else [])
+    if ends:
+        assert ends[0][2] == "C1" and ends[0][4].endswith("|end")
+    sends = port.sent_to("L1")
+    assert len(sends) == handoffs
+    if handoffs:  # the writer is down here: the approved handoff template, on WhatsApp
+        assert sends[0][2] == "whatsapp" and sends[0][3] == fallback_message("call_handoff", "whatsapp", "tr")
+        assert rows(env.conn, "select status from decisions where goal = 'call_handoff'") == [("done",)]
+
+
+async def test_end_call_failure_is_an_incident_and_the_handoff_still_goes(env):
+    class Down(StubPort):
+        async def end_call(self, *a):
+            raise SandboxRetryable(503, "busy")
+
+    client = Router(CallStep=steps(("Merhaba, bir sorum olacak.", "none")), Signal=sure_signal)
+    port = Down([lead("L1", channels=("voice", "whatsapp"))], call_replies=[("Ekiple gelmeyi düşünüyorum", True)])
+    ctx = await boot(env, port, client)
+    flags(ctx, "CALL_HANDOFF")
+    d = Decision(action_type="ask", channel="voice", goal="team", values={}, predicted={})
+    async with env.pool.connection() as conn:
+        await loop._refresh_leads(ctx, conn)
+        assert await loop._call(ctx, conn, "L1", d) == "done"
+    assert len(port.sent_to("L1")) == 1
+    assert rows(env.conn, "select kind from incidents") == [("end_call_failed",)]
+
+
+@pytest.mark.parametrize("flag", [None, "LEAD_MEMORY", "CRM_FIELDS", "MATCHMAKING"])
+async def test_each_flag_turns_on_only_its_own_feature(env, flag):
+    port = StubPort([lead("L1")], batches=[[ev("e1", "L1", "VC ile birebir görüşme istiyorum", day=0)]])
+    ctx = await boot(env, port, Router(Signal=sure_signal))
+    flags(ctx, *((flag,) if flag else ()))
+    await loop.tick(ctx)
+    assert len(port.sent_to("L1", "matchmaking")) == (flag == "MATCHMAKING")
+    from agent.safety.gate import idem_key
+    crm = [w for w in port.writes if w[0] == "crm" and not w[4].startswith(idem_key("L1", "matchmaking", 0))]
+    assert crm and all((w[5] is not None) == (flag == "CRM_FIELDS") for w in crm)
+    if flag == "CRM_FIELDS":
+        assert crm[0][5]["next_action"]
+    async with env.pool.connection() as conn:
+        lc = await loop._lead_ctx(ctx, conn, "L1")
+    assert ("history" in lc) == (flag == "LEAD_MEMORY")
+    assert ("matchmaking" in lc) == (flag == "MATCHMAKING")
+    assert rows(env.conn, "select count(*) from incidents") == [(0,)]
+
+
+async def test_lead_memory_failure_falls_back_to_the_plain_context(env, monkeypatch):
+    async def boom(conn, lead_id):
+        raise RuntimeError("memory down")
+
+    monkeypatch.setattr(loop.memory, "lead_memory", boom)
+    port = StubPort([lead("L1")])
+    ctx = await boot(env, port)
+    flags(ctx, *FLAGS)
+    async with env.pool.connection() as conn:
+        await loop._refresh_leads(ctx, conn)
+        lc = await loop._lead_ctx(ctx, conn, "L1")
+    assert set(lc) == {"lead_id", "region", "last_message", "motivation", "obstacle", "price_sens", "readiness"}
+    assert rows(env.conn, "select kind from incidents") == [("lead_memory_failed",)]
+
+
+async def test_call_with_a_turn_left_in_the_outbox_is_not_ended(env):
+    client = Router(CallStep=steps(("Merhaba, bir sorum olacak.", "none"), ("Ekiple mi geleceksiniz?", "none")),
+                    Signal=sure_signal)
+    port = StubPort([lead("L1", channels=("voice", "whatsapp"))], call_errors=[None, SandboxRetryable(503, "busy")],
+                    call_replies=[("Tabii", False)])
+    ctx = await boot(env, port, client)
+    flags(ctx, "CALL_HANDOFF")
+    d = Decision(action_type="ask", channel="voice", goal="team", values={}, predicted={})
+    async with env.pool.connection() as conn:
+        await loop._refresh_leads(ctx, conn)
+        assert await loop._call(ctx, conn, "L1", d) == "retry"
+    assert port.sent_to("L1", "end_call") == [] and port.sent_to("L1") == []  # the queued turn still uses the call
+
+
+async def test_handoff_message_is_counted_in_tick_stats(env, monkeypatch):
+    monkeypatch.setattr(policy, "CHANNEL_TIE_ORDER", ("email", "whatsapp", "voice"))
+    client = Router(CallStep=steps(("Merhaba, bir sorum olacak.", "none")), Signal=sure_signal)
+    port = StubPort([lead("L1", channels=("voice", "whatsapp"))], call_replies=[("Ekiple gelmeyi düşünüyorum", True)])
+    ctx = await boot(env, port, client)
+    flags(ctx, "CALL_HANDOFF")
+    st = await loop.tick(ctx)
+    assert len(port.sent_to("L1", "call")) == 1 and len(port.sent_to("L1")) == 1
+    assert st.actions == 2  # the call and its handoff message

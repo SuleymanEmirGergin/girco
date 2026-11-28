@@ -86,7 +86,16 @@ class SandboxPort(Protocol):
                             approval_id: str | None = None) -> dict: ...
 
     async def upsert_crm(self, lead_id: str, status: str, notes: str, quote_id: str | None, idem_key: str,
-                         kind: str = "touchpoint") -> None: ...
+                         kind: str = "touchpoint", fields: dict | None = None) -> None: ...
+
+    async def end_call(self, lead_id: str, call_id: str, disposition: str, idem_key: str) -> None: ...
+
+    async def list_meeting_slots(self) -> list[dict]: ...  # [{slot_id, type, date, start_time, available}]
+
+    async def request_matchmaking(self, lead_id: str, slot_id: str, note: str,
+                                  idem_key: str) -> dict: ...  # {request_id, state}
+
+    async def list_matchmaking_requests(self) -> list[dict]: ...  # [{request_id, lead_id, slot_id, state}]
 
 
 class SandboxError(Exception):

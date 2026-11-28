@@ -46,7 +46,11 @@ AFFIRMATIVES = ["sorun yok", "problem yok", "itiraz yok", "itirazım yok", "no p
                 "neden olmasın"]
 
 BANNED_PHRASES = ["garanti", "guarantee", "söz veriyoruz", "söz veriyorum", "promise", "kesin yatırım",
-                  "yatırım alacaksınız", "you will get funded", "%100", "100%", "risksiz", "risk-free"]
+                  "yatırım alacaksınız", "you will get funded", "%100", "100%", "risksiz", "risk-free",
+                  # a meeting is only ever requested, never arranged by us
+                  "görüşmeniz ayarlandı", "görüşmeniz kesinleşti", "toplantınız onaylandı", "meeting is confirmed",
+                  "meeting is arranged", "meeting is scheduled", "meeting has been arranged", "görüşme ayarlandı",
+                  "toplantınız ayarlandı", "meeting has been scheduled", "meeting has been confirmed"]
 
 NUMBER_WORDS = [
     "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
@@ -129,6 +133,7 @@ class GateContext(BaseModel):
     latest_quote_at: datetime | None = None
     active_call_id: str | None = None
     approval_id: str | None = None  # the server's recorded customer approval for latest_quote
+    last_touch_type: str | None = None  # action_type of the lead's latest sent touch
 
 
 class Denial(BaseModel):
@@ -227,7 +232,10 @@ def _violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> tuple[str,
     if a.action_type not in NOT_A_TOUCH and not continuation:
         if ctx.touches >= cfg.MAX_TOUCHES:
             return "TOUCH_CAP", f"{ctx.touches} touches >= {cfg.MAX_TOUCHES}"
-        if ctx.last_touch_day is not None and ctx.sim_day - ctx.last_touch_day < cfg.MIN_GAP_DAYS:
+        # the one relaxation: a single follow_up right after a same-day call (the next one hits MIN_GAP again)
+        handoff = (a.action_type == "follow_up" and a.goal == "call_handoff" and ctx.last_touch_type == "call"
+                   and ctx.last_touch_day == ctx.sim_day)
+        if not handoff and ctx.last_touch_day is not None and ctx.sim_day - ctx.last_touch_day < cfg.MIN_GAP_DAYS:
             return "MIN_GAP", f"last touch day {ctx.last_touch_day}, today {ctx.sim_day}"
     if a.action_type == "offer" and ctx.close_asked:
         return "BUY_ASK_ONCE", "buy question already asked"

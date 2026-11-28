@@ -51,6 +51,10 @@ services:
       TICK_INTERVAL_S: ${TICK_INTERVAL_S:-0.0}
       YES_MIN_CONFIDENCE: ${YES_MIN_CONFIDENCE:-0.85}
       CANARY_LEADS: ${CANARY_LEADS:-0}
+      LEAD_MEMORY: ${LEAD_MEMORY:-false}
+      CRM_FIELDS: ${CRM_FIELDS:-false}
+      CALL_HANDOFF: ${CALL_HANDOFF:-false}
+      MATCHMAKING: ${MATCHMAKING:-false}
       KILL_FILE: /app/control/KILL
     volumes:
       - control:/app/control

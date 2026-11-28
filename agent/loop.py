@@ -14,13 +14,14 @@ from pathlib import Path
 import numpy as np
 from psycopg.types.json import Jsonb
 
-from agent import db
+from agent import db, matchmaking, memory
 from agent.config import Settings
 from agent.contracts import (
     Event, ProposedAction, SandboxFatal, SandboxForbidden, SandboxPort, SandboxRetryable,
     SandboxUnprocessable, Signal,
 )
 from agent.executor import call_result, dispatch, record_pending
+from agent.handoff import disposition, handoff_channel
 from agent.llm.brief import handoff_brief
 from agent.llm.call import CallStep, call_step
 from agent.llm.extract import extract_signal
@@ -250,6 +251,8 @@ async def tick(ctx: Ctx) -> TickStats:
             if again is not FAILED:
                 blocked |= again[1]
                 await _step(conn, "commands_failed", _human_commands(ctx, conn, st, blocked))
+                if ctx.settings.MATCHMAKING:
+                    await _step(conn, "matchmaking_failed", matchmaking.run(ctx, conn, blocked))
                 await _step(conn, "act_failed", _act(ctx, conn, yes_leads, blocked, st))
         await _step(conn, "silence_failed", _mark_silence(ctx, conn))
         await _step(conn, "refit_failed", _refit(ctx, conn))
@@ -430,9 +433,18 @@ async def _crm(ctx: Ctx, conn, a: ApprovedAction, detail: str = "") -> None:
     if detail:
         note += f" | {detail}"
     kind = "call_summary" if a.action_type == "call" else "touchpoint"
+    fields = None
+    if ctx.settings.CRM_FIELDS:
+        try:
+            mem = await memory.lead_memory(conn, a.lead_id)
+            last_in = next((h["text"] for h in reversed(mem["history"]) if h["dir"] == "in"), "")
+            fields = memory.crm_fields(mem, await _belief(conn, a.lead_id), note.split(" | ")[0],
+                                       pick_lang({"last_message": last_in}, None))
+        except Exception as e:  # the note and stage still go, without the structured fields
+            await db.incident(conn, a.lead_id, "crm_fields_failed", {"error": repr(e)[:500]})
     try:
         await ctx.port.upsert_crm(a.lead_id, status, note, a.quote.quote_id if a.quote else None, f"{a.idem_key}|crm",
-                                  kind)
+                                  kind, fields=fields)
         synced = True
     except Exception as e:
         # shortcut: a failed CRM sync is not retried (the note stays unsynced); move it into the outbox if it matters
@@ -487,7 +499,19 @@ async def _lead_ctx(ctx: Ctx, conn, lead_id: str) -> dict:
         "select region, (select text from messages m where m.lead_id = l.lead_id and m.direction = 'in'"
         " order by m.id desc limit 1) from leads l where lead_id = %s", (lead_id,))).fetchone())
     top = {a: ATTRS[a][int(np.argmax(b[a]))] for a in ("motivation", "obstacle", "price_sens", "readiness")}
-    return {"lead_id": lead_id, "region": region, "last_message": last or "", **top}
+    out = {"lead_id": lead_id, "region": region, "last_message": last or "", **top}
+    if ctx.settings.LEAD_MEMORY:  # each extra is optional: on failure the writer gets the context without it
+        try:
+            out = {**memory.writer_view(await memory.lead_memory(conn, lead_id)), **out}
+        except Exception as e:
+            await db.incident(conn, lead_id, "lead_memory_failed", {"error": repr(e)[:500]})
+    if ctx.settings.MATCHMAKING:
+        try:
+            if (fact := await matchmaking.fact_for(conn, lead_id)) is not None:
+                out["matchmaking"] = fact
+        except Exception as e:
+            await db.incident(conn, lead_id, "matchmaking_fact_failed", {"error": repr(e)[:500]})
+    return out
 
 
 async def _text(ctx: Ctx, lead_ctx: dict, goal: str, action_type: str, channel: str, lang: str) -> str:
@@ -559,7 +583,7 @@ async def _instead_of_call(ctx: Ctx, conn, lead_id: str, d: Decision) -> str:
     return await _message(ctx, conn, lead_id, d.model_copy(update={"channel": chan})) if chan else "wait"
 
 
-async def _call(ctx: Ctx, conn, lead_id: str, d: Decision) -> str:
+async def _call(ctx: Ctx, conn, lead_id: str, d: Decision, st: TickStats | None = None) -> str:
     """Up to MAX_CALL_TURNS turns; each turn and each quote/confirm proposal passes the gate on its own.
 
     The price is said only in a turn with {{price}}; the quote is created right before the first such turn.
@@ -632,7 +656,30 @@ async def _call(ctx: Ctx, conn, lead_id: str, d: Decision) -> str:
     if last_a is not None and last_a is not first_a:  # CRM on the first and the last turn only
         said = " / ".join(f"{t['role']}: {t['text']}" for t in transcript[-6:] if t.get("text"))
         await _crm(ctx, conn, last_a, said[:1500])
+    if call_id is not None and status != "retry" and ctx.settings.CALL_HANDOFF:  # a queued turn still needs the call
+        await _handoff(ctx, conn, lead_id, call_id, f"{last_a.idem_key}|end", status, last_in and last_in["intent"], st)
     return status
+
+
+async def _handoff(ctx: Ctx, conn, lead_id: str, call_id: str, key: str, status: str, intent: str | None,
+                   st: TickStats | None) -> None:
+    """Design 4.4: close the call with its disposition; after a call that went fine, one same-day text handoff."""
+    try:
+        ch = handoff_channel(await _consents(conn, lead_id))
+        closed = (await (await conn.execute("select status from leads where lead_id = %s",
+                                            (lead_id,))).fetchone())[0] in CLOSED_STATUSES
+        will = bool(status == "done" and ch and intent not in ("no", "opt_out") and not closed)
+        try:
+            await ctx.port.end_call(lead_id, call_id, disposition(intent, will), key)
+        except Exception as e:  # the sandbox times the call out by itself
+            await db.incident(conn, lead_id, "end_call_failed", {"call_id": call_id, "error": repr(e)[:500]})
+        if will:
+            sent = await _message(ctx, conn, lead_id, Decision(action_type="follow_up", channel=ch, goal="call_handoff",
+                                                               values={}, predicted={}))
+            if st is not None:
+                _tally(st, sent)
+    except Exception as e:
+        await db.incident(conn, lead_id, "call_handoff_failed", {"call_id": call_id, "error": repr(e)[:500]})
 
 
 async def _close_asked(conn, lead_id: str) -> bool:
@@ -767,7 +814,9 @@ async def _act(ctx: Ctx, conn, yes_leads: set[str], blocked: set[str], st: TickS
         if d.action_type == "offer" and lead_id in waiting:
             continue  # the organizer answers within seconds; offering now would quote the wrong tier
         if d.action_type != "wait":
-            jobs.append((lead_id, False, _on_lead(ctx, sem, lead_id, _call if d.channel == "voice" else _message, d)))
+            job = _on_lead(ctx, sem, lead_id, _call, d, st) if d.channel == "voice" else _on_lead(
+                ctx, sem, lead_id, _message, d)
+            jobs.append((lead_id, False, job))
     results = await asyncio.gather(*(j for _, _, j in jobs), return_exceptions=True)
     for (lead_id, is_order, _), r in zip(jobs, results):
         if isinstance(r, BaseException):

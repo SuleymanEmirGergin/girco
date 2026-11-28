@@ -37,6 +37,11 @@ class Settings(BaseSettings):
     TICK_INTERVAL_S: float = 0.0
     YES_MIN_CONFIDENCE: float = 0.85
     CANARY_LEADS: int = 0  # 0 = off
+    # design 2026-11-29 (4.7): off until each is opened in turn; off means exactly the old behaviour
+    LEAD_MEMORY: bool = False
+    CRM_FIELDS: bool = False
+    CALL_HANDOFF: bool = False
+    MATCHMAKING: bool = False
 
 
 @lru_cache
