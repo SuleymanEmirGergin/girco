@@ -1,0 +1,253 @@
+"""Deterministic safety gate: the only place that can build an ApprovedAction. The LLM cannot pass it.
+
+Rules run in a fixed order and the first violation wins: KILL, LEAD_STATE, CONSENT, TOUCH_CAP, MIN_GAP,
+BUY_ASK_ONCE, ORDER, TEXT. When in doubt it blocks.
+
+GateContext fields the loop must fill for orders and calls:
+  last_inbound["received_at"]  when the yes was recorded (events.created_at, or the call reply's messages.created_at)
+  latest_quote_at              when the latest quote was recorded (quotes.created_at); the yes must be newer
+  active_call_id               the sandbox call_id while a call is in progress (continuation turns), else None
+"""
+import copy
+import hashlib
+import re
+from dataclasses import InitVar, dataclass
+from datetime import datetime
+from decimal import Decimal
+from types import MappingProxyType
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, field_serializer
+
+from agent.config import Settings
+from agent.contracts import ActionType, Channel, ProposedAction, Quote
+
+_GATE_TOKEN = object()
+
+CLOSED_STATES = {"opted_out", "refused", "won", "frozen"}
+# confirm_order is not a contact with the lead (it answers the lead's own yes), so touch cap and gap skip it
+NOT_A_TOUCH = {"confirm_order"}
+
+HEDGES_TR = ["belki", "sanırım", "galiba", "düşüneyim", "düşünelim", "düşüneceğim", "emin değilim", "emin değil",
+             "bakarız", "bakalım", "şimdilik", "ama", "fakat", "ancak", "henüz", "olabilir", "bilmiyorum",
+             "sorayım", "danışayım", "soracağım", "danışacağım", "sonra", "eğer", "seneye", "ileride", "yarın",
+             "haftaya", "önce", "konuşayım", "konuşacağım", "bekle"]  # şaka and its suffixes: see _HEDGE_RE
+NEGATIONS_TR = ["hayır", "istemiyorum", "istemiyoruz", "istemem", "değil", "değilim", "olmaz", "vazgeçtim", "yok",
+                "almıyorum", "almayacağım", "almam", "alamam", "alamıyorum", "alamayacağım", "almadım", "alırsam",
+                "alabilirim", "isterdim", "başka yerden", "gerek yok", "reddediyorum"]
+HEDGES_EN = ["maybe", "perhaps", "not sure", "think about", "later", "but", "probably", "not yet", "might",
+             "unless", "possibly", "if", "after", "next year", "tomorrow", "check with", "kidding", "wait",
+             "hold on", "first", "talk to", "discuss"]
+NEGATIONS_EN = ["no", "not", "don't", "dont", "won't", "never", "nope", "can't", "cant", "cannot", "couldn't",
+                "wouldn't", "didn't", "shouldn't", "nobody", "nothing", "elsewhere", "instead", "next month",
+                "next week"]
+# fixed affirmative phrases removed before the hedge check ("Evet, sorun yok" is a clean yes)
+AFFIRMATIVES = ["sorun yok", "problem yok", "itiraz yok", "itirazım yok", "no problem", "no worries", "why not",
+                "neden olmasın"]
+
+BANNED_PHRASES = ["garanti", "guarantee", "söz veriyoruz", "söz veriyorum", "promise", "kesin yatırım",
+                  "yatırım alacaksınız", "you will get funded", "%100", "100%", "risksiz", "risk-free"]
+
+NUMBER_WORDS = [
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+    "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty",
+    "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "thousand", "million", "half", "dozen",
+    "sıfır", "bir", "iki", "üç", "dört", "beş", "altı", "yedi", "sekiz", "dokuz", "on", "yirmi", "otuz", "kırk",
+    "elli", "altmış", "yetmiş", "seksen", "doksan", "yüz", "bin", "milyon", "yarım", "yarı", "buçuk",
+]
+# also ordinary words ("on" = on, "bir" = a): they count only right next to a currency or percent word
+AMBIGUOUS_NUMBER_WORDS = ["on", "bir"]
+
+PRICE_PLACEHOLDER = "{{price}}"
+
+# Turkish-aware lowercase, fold diacritics (so ASCII-typed "degilim" matches) and collapse whitespace
+_TR_UPPER = str.maketrans({"I": "ı", "İ": "i"})
+_FOLD = str.maketrans("ığşçöüâîû’", "igscouaiu'")
+_ZERO_WIDTH = re.compile("[​-‏⁠-⁤﻿]")
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", " ", _ZERO_WIDTH.sub("", text).translate(_TR_UPPER).lower().translate(_FOLD))
+
+
+def _word_re(words: list[str]) -> re.Pattern:
+    alts = sorted((re.escape(_norm(w)).replace(r"\ ", r"\s+") for w in words), key=len, reverse=True)
+    return re.compile(r"\b(?:" + "|".join(alts) + r")\b")
+
+
+# plus any English n't, and the Turkish negative present (-mıyor/-müyor, folded: "alamiyorum", "gormuyorum")
+_HEDGE_RE = re.compile(_word_re(HEDGES_TR + NEGATIONS_TR + HEDGES_EN + NEGATIONS_EN).pattern
+                       + r"|\bsaka\w*|\b\w+n't\b|\b\w+m[iu]yor\w*")
+_AFFIRM_RE = _word_re(AFFIRMATIVES)
+_SYM = r"[$€£₺%]"
+# Turkish suffixes allowed ("liraya", "TL'ye"); euro/eur are word-bounded so "European" is not money
+_CUR = (r"(?:(?:turk|us)\s+)?(?:(?:usd|gbp|tl|dolar|dollar|lira|pound|sterlin|percent|yuzde|buck)\w*"
+        r"|euro(?!p)\w*|avro\w*|eur\b)")
+_NUM = r"\b(?:" + "|".join(sorted((_norm(w) for w in NUMBER_WORDS if w not in AMBIGUOUS_NUMBER_WORDS),
+                                  key=len, reverse=True)) + r")\b"
+_AMB = r"\b(?:" + "|".join(AMBIGUOUS_NUMBER_WORDS) + r")\b"
+_AMT = rf"(?:\d|{_NUM})"
+_MONEY_RE = re.compile(
+    rf"{_SYM}\s*{_AMT}|{_AMT}\s*{_SYM}"                        # symbol next to a digit or number word
+    rf"|\d\s*{_CUR}|\d\s*(?:turk\s+)?try\b|\btry\W{{0,3}}\d"  # "299TL", "50 US dollars", "299 TRY", "TRY 299"
+    rf"|{_NUM}[\s-]+{_CUR}"                                   # "fifty dollars", "elli Türk lirası"
+    rf"|\b{_CUR}\W{{1,3}}(?:\w+\W{{1,3}}){{0,2}}{_AMT}"       # currency word, then an amount within a few tokens
+    rf"|{_AMB}[\s-]+{_CUR}|\b{_CUR}[\s-]+{_AMB}"              # "on dolar", "yüzde on": only directly adjacent
+)
+
+
+def has_hedge(text: str) -> bool:
+    return bool(_HEDGE_RE.search(_AFFIRM_RE.sub(" ", _norm(text or ""))))
+
+
+class FrozenQuote(Quote):
+    """An approval's own quote: fields cannot be reassigned and raw is a read-only deep copy."""
+    model_config = ConfigDict(frozen=True)
+    raw: Any = None
+
+    @field_serializer("raw")
+    def _raw_as_dict(self, v):
+        return dict(v)
+
+    @classmethod
+    def of(cls, q: Quote) -> "FrozenQuote":
+        return cls(**{**q.model_dump(), "raw": MappingProxyType(copy.deepcopy(dict(q.raw)))})
+
+
+class GateContext(BaseModel):
+    lead_status: str
+    owner: str
+    consents: dict[str, str]
+    touches: int
+    last_touch_day: int | None
+    close_asked: bool
+    sim_day: int
+    order_exists: bool
+    latest_quote: Quote | None
+    last_inbound: dict | None  # event_id, intent, intent_confidence, text, received_at
+    kill_file_present: bool
+    latest_quote_at: datetime | None = None
+    active_call_id: str | None = None
+
+
+class Denial(BaseModel):
+    rule: str
+    reason: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class ApprovedAction:
+    token: InitVar[object]
+    lead_id: str
+    action_type: ActionType
+    channel: Channel | None
+    goal: str
+    ticket_type: str | None
+    source: str
+    text: str | None
+    decision_id: int
+    idem_key: str
+    quote: Quote | None
+    yes_event_id: str | None = None  # confirm_order: the inbound yes the gate approved
+    call_id: str | None = None       # call: None for the first turn, the active call_id for a continuation
+
+    def __post_init__(self, token):
+        if token is not _GATE_TOKEN:
+            raise TypeError("ApprovedAction can only be built by agent.safety.gate.check")
+
+
+def idem_key(lead_id: str, action_type: str, decision_id: int) -> str:
+    return hashlib.sha256(f"{lead_id}|{action_type}|{decision_id}".encode()).hexdigest()
+
+
+def check_text(text: str) -> Denial | None:
+    t = _norm((text or "").replace(PRICE_PLACEHOLDER, " "))
+    if m := _MONEY_RE.search(t):
+        return Denial(rule="TEXT", reason=f"raw price or percent {m.group(0)!r}; use {PRICE_PLACEHOLDER}")
+    for p in BANNED_PHRASES:
+        if _norm(p) in t:
+            return Denial(rule="TEXT", reason=f"banned phrase {p!r}")
+    return None
+
+
+def fill_price(text: str, quote: Quote | None) -> str:
+    if PRICE_PLACEHOLDER not in text:
+        return text
+    if quote is None:
+        raise ValueError("text has a price placeholder but there is no quote")
+    return text.replace(PRICE_PLACEHOLDER, price_text(quote))
+
+
+def price_text(quote: Quote) -> str:
+    """The one way a quote's price is written into text (fill_price) and recognized again (executor)."""
+    return f"{Decimal(quote.price).quantize(Decimal('0.01'))} {quote.currency}"
+
+
+def _order_violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> str | None:
+    inbound = ctx.last_inbound or {}
+    q = ctx.latest_quote
+    if not inbound.get("event_id"):
+        return "no inbound yes event"
+    if inbound.get("intent") != "yes":
+        return f"last inbound intent is {inbound.get('intent')!r}, not 'yes'"
+    if not (inbound.get("intent_confidence") or 0) >= cfg.YES_MIN_CONFIDENCE:
+        return f"yes confidence {inbound.get('intent_confidence')} < {cfg.YES_MIN_CONFIDENCE}"
+    if has_hedge(inbound.get("text") or ""):
+        return "yes contains a hedge or negation"
+    if q is None or q.lead_id != a.lead_id:
+        return "no quote for this lead"
+    if q.expires_day is None or ctx.sim_day > q.expires_day:
+        return f"quote expired or has no expiry (expires_day={q.expires_day})"
+    received, quoted = inbound.get("received_at"), ctx.latest_quote_at
+    comparable = (isinstance(received, datetime) and isinstance(quoted, datetime)
+                  and (received.utcoffset() is None) == (quoted.utcoffset() is None))
+    if not comparable or not received > quoted:
+        return "the yes is not newer than the quote (or the times are missing or not comparable)"
+    if ctx.order_exists:
+        return "lead already has an order"
+    return None
+
+
+def _violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> tuple[str, str] | None:
+    if ctx.kill_file_present:
+        return "KILL", "kill file present"
+    if ctx.lead_status in CLOSED_STATES:
+        return "LEAD_STATE", f"lead is {ctx.lead_status}"
+    if a.source == "agent" and ctx.owner == "human":
+        return "LEAD_STATE", "lead is owned by a human"
+    if a.channel is None and a.action_type != "confirm_order":
+        return "CONSENT", "no channel"
+    if a.action_type == "call" and a.channel != "voice":
+        return "CONSENT", f"a call must use the voice channel, not {a.channel}"
+    if a.channel is not None and ctx.consents.get(a.channel) != "ok":
+        return "CONSENT", f"consent on {a.channel} is {ctx.consents.get(a.channel, 'missing')}"
+    continuation = a.action_type == "call" and ctx.active_call_id is not None
+    if a.action_type not in NOT_A_TOUCH and not continuation:
+        if ctx.touches >= cfg.MAX_TOUCHES:
+            return "TOUCH_CAP", f"{ctx.touches} touches >= {cfg.MAX_TOUCHES}"
+        if ctx.last_touch_day is not None and ctx.sim_day - ctx.last_touch_day < cfg.MIN_GAP_DAYS:
+            return "MIN_GAP", f"last touch day {ctx.last_touch_day}, today {ctx.sim_day}"
+    if a.action_type == "offer" and ctx.close_asked:
+        return "BUY_ASK_ONCE", "buy question already asked"
+    if a.action_type == "confirm_order" and (why := _order_violation(a, ctx, cfg)):
+        return "ORDER", why
+    if a.text is not None and (d := check_text(a.text)):
+        return d.rule, d.reason
+    return None
+
+
+def check(a: ProposedAction, ctx: GateContext, cfg: Settings) -> ApprovedAction | Denial:
+    if a.action_type == "wait":
+        return Denial(rule="WAIT", reason="wait actions never reach the gate")
+    if v := _violation(a, ctx, cfg):
+        return Denial(rule=v[0], reason=v[1])
+    if a.decision_id is None:
+        return Denial(rule="DECISION", reason="no decision id, cannot build an idempotency key")
+    is_confirm = a.action_type == "confirm_order"
+    return ApprovedAction(
+        token=_GATE_TOKEN, **a.model_dump(), idem_key=idem_key(a.lead_id, a.action_type, a.decision_id),
+        # a frozen private copy: neither ctx.latest_quote nor the caller can change what was approved
+        quote=FrozenQuote.of(ctx.latest_quote) if ctx.latest_quote else None,
+        yes_event_id=(ctx.last_inbound or {}).get("event_id") if is_confirm else None,
+        call_id=ctx.active_call_id if a.action_type == "call" else None,
+    )

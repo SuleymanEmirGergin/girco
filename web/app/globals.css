@@ -1,0 +1,114 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #F5F5F2;
+  --ink: #0B0B0C;
+  --accent: #FFE45C;
+  --night: #0B0B0C;
+  --card: #FFFFFF;
+  --line: #E6E5DF;
+  --dim: #5F5F64; /* 5.2:1+ on --soft and white */
+  --good: #157A3C; /* 4.61:1 on --soft, 5.41:1 on white */
+  --bad: #B42318; /* 5.60:1 on --soft, 6.57:1 on white */
+  --soft: #EDEDE8;
+  --night-ink: #E8E8ED;
+  --night-dim: #8E8E93;
+  --night-line: #2A2A2D;
+  --font-sans-stack: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", Inter, system-ui, sans-serif;
+  --font-mono-stack: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+
+  /* Legacy names (dark console). Mapped to readable light values until W2 restyles the pages; W3 removes unused ones. */
+  --panel: var(--card);
+  --panel2: var(--soft);
+  --amber: #8A6D00;
+  --green: var(--good);
+  --red: var(--bad);
+  --cyan: #0A6E8A;
+  --font-plex-sans: var(--font-sans-stack);
+  --font-plex-mono: var(--font-mono-stack);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-ink: var(--ink);
+  --color-accent: var(--accent);
+  --color-night: var(--night);
+  --color-card: var(--card);
+  --color-line: var(--line);
+  --color-dim: var(--dim);
+  --color-good: var(--good);
+  --color-bad: var(--bad);
+  --color-soft: var(--soft);
+  --color-night-ink: var(--night-ink);
+  --color-night-dim: var(--night-dim);
+  --color-night-line: var(--night-line);
+  /* legacy */
+  --color-panel: var(--panel);
+  --color-panel2: var(--panel2);
+  --color-amber: var(--amber);
+  --color-green: var(--green);
+  --color-red: var(--red);
+  --color-cyan: var(--cyan);
+  --font-sans: var(--font-sans-stack);
+  --font-mono: var(--font-mono-stack);
+}
+
+html { color-scheme: light; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans-stack);
+  font-optical-sizing: auto;
+  font-size: 14px;
+  letter-spacing: -0.15px;
+  line-height: 1.43;
+  -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Type scale with HIG tracking: 13 -0.08, 14 -0.15, 17 -0.43, 20 -0.45, 24 +0.07, >=80 0. */
+.t13 { font-size: 13px; letter-spacing: -0.08px; }
+.t14 { font-size: 14px; letter-spacing: -0.15px; }
+.t17 { font-size: 17px; letter-spacing: -0.43px; }
+.t20 { font-size: 20px; letter-spacing: -0.45px; }
+.t24 { font-size: 24px; letter-spacing: 0.07px; }
+.t-hero { font-size: 96px; letter-spacing: 0; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--font-mono-stack); letter-spacing: 0; }
+
+@keyframes live-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(21, 122, 60, 0.55); }
+  70% { box-shadow: 0 0 0 9px rgba(21, 122, 60, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(21, 122, 60, 0); }
+}
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--good); animation: live-pulse 1.6s infinite; }
+@media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
+
+/* Legacy classes, light-theme values. */
+.label { font-size: 13px; letter-spacing: -0.08px; font-weight: 500; color: var(--dim); }
+.num { font-family: var(--font-mono-stack); letter-spacing: 0; }
+input, select, textarea {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+  padding: 6px 10px;
+  font-family: var(--font-sans-stack);
+  font-size: 13px;
+  outline: none;
+}
+input:focus, select:focus, textarea:focus { border-color: var(--ink); }
+.btn {
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.08px;
+  cursor: pointer;
+}
+.btn:hover { background: var(--ink); color: #fff; border-color: var(--ink); }
+.btn-amber { background: var(--accent); color: var(--ink); border-color: var(--accent); }
+.btn-amber:hover { background: var(--ink); color: #fff; border-color: var(--ink); }
+tr.row:hover { background: var(--soft); }

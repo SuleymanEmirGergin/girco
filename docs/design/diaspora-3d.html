@@ -1,0 +1,647 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GirCo — Diaspora → İstanbul · 3B stiller (örnek veri)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<style>
+:root{--bg:#F5F5F2;--card:#FFFFFF;--ink:#0B0B0C;--dim:#6E6E73;--line:#E3E3DE;--accent:#FFE45C;--accentInk:#0B0B0C;--night:#0B0B0C;--nightInk:#E8E8ED;--nightDim:#8E8E93}
+*{box-sizing:border-box;margin:0;padding:0}
+body{overflow-x:hidden;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","Inter",system-ui,sans-serif;font-optical-sizing:auto;font-size:14px;letter-spacing:-0.15px;line-height:1.43;-webkit-font-smoothing:antialiased}
+.mono{font-family:ui-monospace,"SF Mono","JetBrains Mono",monospace;letter-spacing:0}
+.wrap{max-width:1440px;margin:0 auto;padding:28px 32px 48px}
+.top{display:flex;justify-content:space-between;align-items:flex-end;gap:24px;margin-bottom:18px}
+.top h1{font-size:28px;font-weight:700;letter-spacing:0.07px;line-height:1.15}
+.top p{color:var(--dim);margin-top:4px;font-size:15px}
+.seg{display:flex;background:#E9E9E4;border-radius:999px;padding:4px;gap:2px}
+.seg button{border:0;background:transparent;font:inherit;font-size:13px;font-weight:600;letter-spacing:-0.08px;padding:8px 16px;border-radius:999px;color:var(--dim);cursor:pointer;transition:all .25s}
+.seg button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.stagemap{background:var(--night);border-radius:28px;position:relative;overflow:hidden;height:620px;color:var(--nightInk)}
+.stagemap canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.ov{position:absolute;z-index:2}
+.ov h2{font-size:34px;font-weight:700;letter-spacing:-0.4px;line-height:1.1}
+.ov p{color:var(--nightDim);font-size:14px;margin-top:6px}
+.bignum{font-size:64px;font-weight:700;letter-spacing:-1.5px;color:var(--accent);font-variant-numeric:tabular-nums;line-height:1}
+.league{right:28px;top:28px;width:250px;background:rgba(20,20,22,.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid #2A2A2D;border-radius:18px;padding:16px 18px}
+.league .row{display:grid;grid-template-columns:18px 1fr auto;gap:10px;align-items:center;font-size:13px;margin-top:10px}
+.league .row .b{grid-column:2/4;height:4px;border-radius:2px;background:#2A2A2D;overflow:hidden;margin-top:4px}
+.league .row .b i{display:block;height:100%;background:var(--accent);transition:width .6s}
+.badges{left:28px;bottom:26px;display:flex;gap:10px}
+.badge{display:flex;align-items:center;gap:10px;background:rgba(20,20,22,.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid #2A2A2D;border-radius:999px;padding:8px 14px 8px 8px;font-size:13px}
+.badge i{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-size:13px;font-weight:700;background:var(--accent);color:var(--accentInk)}
+.badge b{font-weight:600}
+.milestone{left:50%;top:50%;transform:translate(-50%,-50%) scale(.9);opacity:0;transition:all .5s cubic-bezier(.2,.8,.2,1);text-align:center;pointer-events:none}
+.milestone.on{opacity:1;transform:translate(-50%,-50%) scale(1)}
+.milestone div{font-size:96px;font-weight:700;letter-spacing:-2px;color:var(--accent);line-height:1;text-shadow:0 0 40px rgba(0,0,0,.6)}
+.milestone span{display:block;font-size:17px;font-weight:600;letter-spacing:-0.43px;margin-top:8px}
+#labels{position:absolute;inset:0;z-index:1;pointer-events:none}
+.lab{position:absolute;left:0;top:0;display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;letter-spacing:-0.08px;color:var(--nightInk);white-space:nowrap;transition:opacity .35s;will-change:transform}
+.lab:before{content:"";width:5px;height:5px;border-radius:50%;background:var(--accent);flex:none}
+.lab span{color:var(--nightDim);font-weight:500}
+.lab.ist b{color:var(--accent)}
+.lab.dim{font-size:11px;font-weight:500;color:#5C5C62}
+.lab.dim:before{display:none}
+.ctl{right:28px;bottom:26px;display:flex;flex-direction:column;gap:8px}
+.ctl button{width:38px;height:38px;border-radius:50%;border:1px solid #2A2A2D;background:rgba(20,20,22,.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:var(--nightInk);font:inherit;font-size:18px;font-weight:500;display:grid;place-items:center;cursor:pointer;transition:background .2s,color .2s}
+.ctl button:hover{background:var(--accent);color:var(--accentInk);border-color:var(--accent)}
+.vseg{left:50%;top:28px;transform:translateX(-50%);display:flex;align-items:center;gap:2px;background:rgba(20,20,22,.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid #2A2A2D;border-radius:999px;padding:4px}
+.vseg span{font-size:12px;color:var(--nightDim);padding:0 8px 0 10px}
+.vseg button{border:0;background:transparent;font:inherit;font-size:13px;font-weight:600;letter-spacing:-0.08px;color:var(--nightDim);padding:6px 14px;border-radius:999px;cursor:pointer;transition:all .2s}
+.vseg button.on{background:var(--accent);color:var(--accentInk)}
+.hint{right:80px;bottom:30px;font-size:12px;color:var(--nightDim);background:rgba(20,20,22,.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid #2A2A2D;border-radius:999px;padding:8px 14px;transition:opacity .6s}
+.hint b{color:var(--nightInk);font-weight:600}
+.hint.used{opacity:.35}
+[hidden]{display:none!important}
+.tip{left:0;top:0;z-index:3;pointer-events:none;min-width:180px;background:rgba(20,20,22,.88);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid #2A2A2D;border-radius:14px;padding:12px 14px;font-size:13px;opacity:0;transition:opacity .15s}
+.tip.on{opacity:1}
+.tip>b{display:block;font-size:15px;font-weight:600;letter-spacing:-0.2px;margin-bottom:6px}
+.tip .tr{display:flex;justify-content:space-between;gap:16px;color:var(--nightDim);margin-top:3px}
+.tip .tr b{color:var(--nightInk);font-weight:500}
+.tip .bar{height:4px;border-radius:2px;background:#2A2A2D;margin:8px 0 2px;overflow:hidden}
+.tip .bar i{display:block;height:100%;background:var(--accent)}
+.tip small{display:block;margin-top:8px;font-size:11px;color:#5C5C62}
+.notes{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:16px}
+.note{background:var(--card);border-radius:22px;padding:22px 24px;border:1px solid transparent;cursor:pointer;transition:border-color .25s,box-shadow .25s}
+.note.on{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+.note .k{font-size:12px;font-weight:600;color:var(--dim);letter-spacing:-0.08px}
+.note h3{font-size:20px;font-weight:700;letter-spacing:-0.45px;margin:4px 0 8px}
+.note p{color:#3A3A3F;font-size:14px}
+.note ul{list-style:none;margin-top:12px;display:grid;gap:6px;font-size:13px;color:var(--dim)}
+.note li b{color:var(--ink);font-weight:600}
+.pick{display:inline-block;background:var(--accent);color:var(--accentInk);font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;margin-left:6px;vertical-align:2px}
+.foot{color:var(--dim);font-size:12px;text-align:center;margin-top:20px}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <div class="top">
+    <div><h1>Diaspora → İstanbul · 3B stiller</h1><p>Aynı veri, aynı tipografi, üç farklı sahne. B tam etkileşimli: döndür, yakınlaş, şehre odaklan.</p></div>
+    <div class="seg" role="tablist" aria-label="3B stil">
+      <button data-s="globe" role="tab">A · Gece küresi</button>
+      <button class="on" data-s="towers" role="tab">B · Şehir sütunları</button>
+      <button data-s="orbit" role="tab">C · Yörünge</button>
+    </div>
+  </div>
+
+  <section class="stagemap" id="stage" aria-label="Diaspora'dan İstanbul'a canlı bağlantı sahnesi">
+    <canvas id="gl"></canvas>
+    <div id="labels"></div>
+    <div class="ov" style="left:28px;top:28px">
+      <h2>Diaspora → İstanbul</h2>
+      <p id="sub">Her nokta bir kurucu. Her sarı yay, İstanbul'a bağlanan bir bilet.</p>
+      <div style="display:flex;align-items:baseline;gap:12px;margin-top:18px"><span class="bignum" id="ord">142</span><span style="color:var(--nightDim)">kurucu bağlandı<br><span id="touch">968</span> kişiye ulaşıldı</span></div>
+    </div>
+    <div class="ov league"><div style="display:flex;justify-content:space-between"><b style="font-weight:600">Şehir ligi</b><span style="font-size:12px;color:var(--nightDim)">bağlantı</span></div><div id="league"></div></div>
+    <div class="ov badges">
+      <div class="badge"><i>21</i><span><b>Temiz seri</b> · 0 ihlal</span></div>
+      <div class="badge"><i style="background:#FF8A6E">✋</i><span><b id="respect">312</b> "hayır"a saygı</span></div>
+      <div class="badge"><i style="background:#E8E8ED">★</i><span>Seviye <b>Danışman</b> · tahmin isabeti %81</span></div>
+    </div>
+    <div class="ov ctl b-only" hidden><button id="zin" aria-label="Yakınlaş">+</button><button id="zout" aria-label="Uzaklaş">−</button><button id="home" aria-label="Görünümü sıfırla"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg></button></div>
+    <div class="ov hint b-only" id="hint" hidden><b>Sürükle</b> döndür · <b>Kaydır</b> yakınlaş · <b>Sağ tık</b> kaydır · <b>Şehre tıkla</b> odaklan</div>
+    <div class="ov tip" id="tip"></div>
+    <div class="ov milestone" id="ms"><div id="msN">150</div><span>kurucu İstanbul'a bağlandı</span></div>
+  </section>
+
+  <section class="notes">
+    <article class="note" data-s="globe">
+      <div class="k">A</div><h3>Gece küresi</h3>
+      <p>Dünya, Amerika ile İstanbul arasında yavaşça salınıyor. Her bilet, kurucunun şehrinden İstanbul'a kavis çizen bir yay.</p>
+      <ul><li><b>Güçlü yanı:</b> jüri ilk saniyede anlar, en tanıdık dil.</li><li><b>Zayıf yanı:</b> "bunu bir yerde gördük" hissi verebilir.</li></ul>
+    </article>
+    <article class="note on" data-s="towers">
+      <div class="k">B</div><h3>Şehir sütunları <span class="pick">seçildi</span></h3>
+      <p>Odak iletişimde. Her şehirden İstanbul'a sürekli akan bir kanal var; ajanın mesajları beyaz izlerle gidip gelir, satış sarı bir yay olarak İstanbul'a düşer ve o kanalı bir an aydınlatır. Şehirlerdeki silik cam tüpler yalnızca hacmi ve potansiyeli (hedefe doluluk) gösterir.</p>
+      <ul><li><b>Etkileşim:</b> sürükle döndür, tekerlekle imlecin olduğu yere yakınlaş, sağ tıkla kaydır.</li><li><b>Şehre gel:</b> üstüne gel, bilet / kurucu / dönüşüm; tıkla, kamera oraya uçar. Çift tık veya ⟲ başa döner.</li></ul>
+    </article>
+    <article class="note" data-s="orbit">
+      <div class="k">C</div><h3>Yörünge</h3>
+      <p>Harita yok. İstanbul merkezde; her şehir gerçek yönünde ve uzaklığında yörüngede. Satılan her bilet merkeze uçup İstanbul'un etrafındaki kabuğa katılıyor.</p>
+      <ul><li><b>Güçlü yanı:</b> en özgün; "diaspora eve dönüyor" hikâyesini kendisi anlatır.</li><li><b>Zayıf yanı:</b> ilk bakışta bir cümlelik açıklama ister.</li></ul>
+    </article>
+  </section>
+  <p class="foot">Taslak · tüm rakamlar örnek veridir · metinler HTML, 3B sahnede yazı yok: tipografi sitenin geri kalanıyla aynı</p>
+</main>
+
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {geoEquirectangular, geoPath} from 'https://cdn.jsdelivr.net/npm/d3-geo@3/+esm';
+import * as topojson from 'https://cdn.jsdelivr.net/npm/topojson-client@3/+esm';
+
+THREE.ColorManagement.enabled = false; // hex values render as written
+const D = Math.PI / 180, FOV = 35;
+const ACC = new THREE.Color('#FFE45C'), ORG = new THREE.Color('#FF5D3A'), WHITE = new THREE.Color('#FFFFFF'), LAND = new THREE.Color('#3A3A40');
+const IST = [28.97, 41.01];
+const $ = id => document.getElementById(id);
+const stage = $('stage'), labelsEl = $('labels');
+const renderer = new THREE.WebGLRenderer({canvas: $('gl'), antialias: true});
+renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setClearColor(0x0B0B0C, 1);
+let W = 1, H = 1;
+
+// ---------- shared GL helpers ----------
+const mats = [];
+function ptMat(add, far = 100, maxPx = 64) {
+  const m = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending,
+    uniforms: {uScale: {value: 1}, uFar: {value: far}, uMax: {value: maxPx}},
+    vertexShader: `uniform float uScale;uniform float uFar;uniform float uMax;attribute vec3 color;attribute float alpha;attribute float size;varying vec3 vC;varying float vA;
+      void main(){vC=color;vec4 mv=modelViewMatrix*vec4(position,1.);float z=-mv.z;vA=alpha*(1.-smoothstep(uFar*.55,uFar,z));gl_PointSize=min(size*uScale/z,uMax);gl_Position=projectionMatrix*mv;}`,
+    fragmentShader: `varying vec3 vC;varying float vA;void main(){float r=length(gl_PointCoord-.5);float a=smoothstep(.5,.3,r)*vA;if(a<.004)discard;gl_FragColor=vec4(vC,a);}`
+  });
+  m.userData.maxPx = maxPx; mats.push(m); return m;
+}
+function makePoints(n, add, far, maxPx) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+  g.setAttribute('alpha', new THREE.BufferAttribute(new Float32Array(n), 1));
+  g.setAttribute('size', new THREE.BufferAttribute(new Float32Array(n), 1));
+  const p = new THREE.Points(g, ptMat(add, far, maxPx)); p.frustumCulled = false; return p;
+}
+function fillStatic(points, list, color, alpha, size) {
+  const a = points.geometry.attributes;
+  list.forEach((p, i) => {a.position.setXYZ(i, p.x, p.y, p.z); a.color.setXYZ(i, color.r, color.g, color.b); a.alpha.setX(i, alpha); a.size.setX(i, size);});
+}
+function glow(stops, scale) {
+  const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d');
+  const g = x.createRadialGradient(128, 128, 0, 128, 128, 128); stops.forEach(([o, col]) => g.addColorStop(o, col));
+  x.fillStyle = g; x.fillRect(0, 0, 256, 256);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending}));
+  s.scale.setScalar(scale); return s;
+}
+const ease = k => k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+
+class Arcs {
+  // opt: color (line), head (rgb array), op (line opacity), size (head), trail (points behind head), linger (s the line stays after arrival)
+  constructor(parent, headSize) {this.parent = parent; this.list = []; this.headSize = headSize; this.heads = makePoints(900, true); parent.add(this.heads);}
+  add(curve, onArrive, dur = 1.7, opt = {}) {
+    const o = {color: ACC, head: [1, .97, .8], op: .9, size: this.headSize, trail: 10, linger: .9, ...opt};
+    const N = 90, pts = curve.getPoints(N), g = new THREE.BufferGeometry().setFromPoints(pts); g.setDrawRange(0, 0);
+    const line = new THREE.Line(g, new THREE.LineBasicMaterial({color: o.color, transparent: true, opacity: o.op, depthWrite: false, blending: THREE.AdditiveBlending}));
+    line.frustumCulled = false; this.parent.add(line); this.list.push({line, pts, N, t: 0, dur, onArrive, arrived: false, o});
+  }
+  update(dt) {
+    const a = this.heads.geometry.attributes; let h = 0;
+    this.list = this.list.filter(r => {
+      r.t += dt; const k = Math.min(1, r.t / r.dur), e = ease(k), i = Math.floor(e * r.N), o = r.o;
+      r.line.geometry.setDrawRange(0, Math.max(2, i + 1));
+      if (k < 1) for (let j = 0; j <= o.trail && h < 900; j++) {
+        const p = r.pts[Math.max(0, i - j * 2)], f = 1 - j / (o.trail + 1);
+        a.position.setXYZ(h, p.x, p.y, p.z); a.color.setXYZ(h, ...o.head); a.alpha.setX(h, f * (j ? .55 : 1)); a.size.setX(h, o.size * (j ? .35 + f * .45 : 1)); h++;
+      }
+      if (k >= 1 && !r.arrived) {r.arrived = true; r.onArrive && r.onArrive();}
+      if (k >= 1) {
+        const f = 1 - (r.t - r.dur) / o.linger; r.line.material.opacity = o.op * Math.max(0, f);
+        if (f <= 0) {this.parent.remove(r.line); r.line.geometry.dispose(); r.line.material.dispose(); return false;}
+      }
+      return true;
+    });
+    for (; h < 900; h++) a.alpha.setX(h, 0);
+    a.position.needsUpdate = a.color.needsUpdate = a.alpha.needsUpdate = a.size.needsUpdate = true;
+  }
+}
+const ringGeo = new THREE.RingGeometry(.86, 1, 72);
+class Pulses {
+  constructor(parent) {this.parent = parent; this.list = [];}
+  add(pos, scale, quat) {
+    const m = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({color: ACC, transparent: true, opacity: .85, side: THREE.DoubleSide, depthWrite: false}));
+    m.position.copy(pos); if (quat) m.quaternion.copy(quat); this.parent.add(m); this.list.push({m, t: 0, s: scale});
+  }
+  update(dt) {
+    this.list = this.list.filter(p => {
+      p.t += dt; const k = p.t / 1.3; p.m.scale.setScalar(p.s * (.15 + k * 1.9)); p.m.material.opacity = .85 * (1 - k);
+      if (k >= 1) {this.parent.remove(p.m); p.m.material.dispose(); return false;} return true;
+    });
+  }
+}
+
+// ---------- labels (HTML, so typography stays the site's) ----------
+const v3 = new THREE.Vector3();
+function makeLabels(items) {
+  labelsEl.innerHTML = '';
+  return items.map(it => {
+    const el = document.createElement('div'); el.className = 'lab ' + (it.cls || '');
+    el.innerHTML = `<b>${it.name}</b>${it.ci != null ? `<span class="mono"></span>` : ''}`; labelsEl.appendChild(el);
+    return {...it, el, span: el.querySelector('span')};
+  });
+}
+function placeLabels(list, camera) {
+  const placed = [];
+  for (const L of list) {
+    L.world(v3); const vis = L.visible ? L.visible(v3, camera) : true;
+    v3.project(camera);
+    const x = (v3.x + 1) / 2 * W, y = (1 - v3.y) / 2 * H;
+    L.el.style.transform = `translate(${x - 2.5}px,${y}px) translateY(-50%)`;
+    const free = !placed.some(q => Math.abs(q[0] - x) < 90 && Math.abs(q[1] - y) < 16);
+    const show = vis && v3.z < 1 && free; if (show) placed.push([x, y]);
+    L.el.style.opacity = show ? 1 : 0;
+    if (L.span) L.span.textContent = cities[L.ci].won;
+  }
+}
+
+// ---------- data (sample) ----------
+const cities = [['New York',-74,40.7,120],['San Francisco',-122.4,37.8,95],['Austin',-97.7,30.3,60],['Boston',-71,42.4,55],['Seattle',-122.3,47.6,45],['Chicago',-87.6,41.9,45],['Los Angeles',-118.2,34,50],['Miami',-80.2,25.8,30],['Toronto',-79.4,43.7,50],
+ ['Berlin',13.4,52.5,70],['Londra',-0.1,51.5,75],['Amsterdam',4.9,52.4,45],['Münih',11.6,48.1,40],['Paris',2.35,48.9,35],['Zürih',8.5,47.4,25],['Stockholm',18.1,59.3,20],['Viyana',16.4,48.2,20],['Brüksel',4.35,50.85,20],
+ ['Dubai',55.3,25.2,45],['Doha',51.5,25.3,20],['Bakü',49.9,40.4,20],['Tiflis',44.8,41.7,15]].map(c => ({name: c[0], lon: c[1], lat: c[2], n: c[3], won: 0}));
+let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const leads = [];
+cities.forEach((c, ci) => {for (let k = 0; k < c.n; k++) {const a = rnd() * 6.283, d = Math.sqrt(rnd());
+  leads.push({ci, lon: c.lon + Math.cos(a) * d * 3.4, lat: c.lat + Math.sin(a) * d * 2.4, u: rnd(), v: rnd(), w: rnd(), st: 0, f: 0, slot: -1});}});
+let orders = 0, shown = 0, touched = 968, respect = 312;
+const win = l => {l.st = 2; l.slot = orders++; cities[l.ci].won++;};
+leads.forEach(l => {if (rnd() < .142 && orders < 142) win(l);});
+shown = orders;
+const topCities = n => cities.map((c, i) => ({c, i})).sort((a, b) => b.c.won - a.c.won).slice(0, n);
+
+function leadVisuals(points, base) {
+  const a = points.geometry.attributes;
+  leads.forEach((l, i) => {
+    let c, al, s;
+    if (l.st === 2) {c = ACC; al = 1; s = base * 1.7 * (1 + l.f * 1.2);}
+    else if (l.st === 3) {c = ORG; al = l.f * .9; s = base * (1 + (1 - l.f) * 1.8);}
+    else {c = WHITE; al = .2 + l.f * .75; s = base * (1 + l.f * 1.3);}
+    a.color.setXYZ(i, c.r, c.g, c.b); a.alpha.setX(i, al); a.size.setX(i, s);
+  });
+  a.color.needsUpdate = a.alpha.needsUpdate = a.size.needsUpdate = true;
+}
+
+// ---------- land mask ----------
+const isLand = await (async () => {
+  const w = 1440, h = 720, c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', {willReadFrequently: true});
+  try {
+    const topo = await (await fetch('https://cdn.jsdelivr.net/npm/world-atlas@2/land-110m.json')).json();
+    x.beginPath(); geoPath(geoEquirectangular().scale(w / (2 * Math.PI)).translate([w / 2, h / 2]), x)(topojson.feature(topo, topo.objects.land)); x.fill();
+  } catch (e) {/* offline: no land layer */}
+  const px = x.getImageData(0, 0, w, h).data;
+  return (lon, lat) => {const X = ((Math.round((lon + 180) / 360 * w) % w) + w) % w, Y = Math.round((90 - lat) / 180 * h); return Y >= 0 && Y < h && px[(Y * w + X) * 4 + 3] > 0;};
+})();
+
+// ================= A · Globe =================
+function globeStyle() {
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(FOV, 1, .1, 50); camera.position.set(0, 0, 4.35);
+  const tilt = new THREE.Group(), spin = new THREE.Group(); tilt.add(spin); scene.add(tilt); tilt.position.set(.22, -.04, 0);
+  const ll = (lon, lat, r = 1) => {const p = (90 - lat) * D, t = (lon + 180) * D; return new THREE.Vector3(-r * Math.sin(p) * Math.cos(t), r * Math.cos(p), r * Math.sin(p) * Math.sin(t));};
+  tilt.add(glow([[0,'rgba(0,0,0,0)'],[.712,'rgba(0,0,0,0)'],[.728,'rgba(255,232,150,.26)'],[.78,'rgba(255,232,150,.10)'],[.9,'rgba(255,232,150,.025)'],[1,'rgba(0,0,0,0)']], 2.85));
+  spin.add(new THREE.Mesh(new THREE.SphereGeometry(.995, 64, 64), new THREE.MeshBasicMaterial({color: 0x101012})));
+  const land = [];
+  for (let lat = -56; lat <= 82; lat += 1.25) {const step = 1.25 / Math.max(.2, Math.cos(lat * D)); for (let lon = -180; lon < 180; lon += step) if (isLand(lon, lat)) land.push(ll(lon, lat, 1.002));}
+  const lp = makePoints(land.length, false); fillStatic(lp, land, LAND, 1, .0105); spin.add(lp);
+  const lpts = makePoints(leads.length, false); leads.forEach((l, i) => {const p = ll(l.lon, l.lat, 1.006); lpts.geometry.attributes.position.setXYZ(i, p.x, p.y, p.z);}); spin.add(lpts);
+  const ist = ll(...IST, 1.006), istQ = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), ist.clone().normalize());
+  const istDot = makePoints(1, true); fillStatic(istDot, [ist], ACC, 1, .05); spin.add(istDot);
+  const arcs = new Arcs(spin, .03), pulses = new Pulses(spin);
+  let beat = 0, labels;
+  const camDir = new THREE.Vector3(), nrm = new THREE.Vector3(), ctr = new THREE.Vector3();
+  const facing = (p, cam) => {tilt.getWorldPosition(ctr); nrm.copy(p).sub(ctr); camDir.copy(cam.position).sub(p); return nrm.dot(camDir) > .15;};
+  return {
+    scene, camera, sub: 'Her nokta bir kurucu. Her sarı yay, İstanbul\'a bağlanan bir bilet.',
+    enter() {
+      labels = makeLabels([...topCities(5).map(({c, i}) => ({name: c.name, ci: i, local: ll(c.lon, c.lat, 1.01)})), {name: 'İstanbul', cls: 'ist', local: ll(...IST, 1.01)}]
+        .map(L => ({...L, world: v => v.copy(L.local).applyMatrix4(spin.matrixWorld), visible: facing})));
+    },
+    onWin(l) {
+      const p0 = ll(l.lon, l.lat, 1.006), ang = p0.angleTo(ist), mid = p0.clone().add(ist).normalize().multiplyScalar(1 + ang * .42);
+      arcs.add(new THREE.QuadraticBezierCurve3(p0, mid, ist), () => {pulses.add(ist, .11, istQ); beat = 1; arrive();}, 1.4 + ang * .5);
+    },
+    update(dt, t, m) {
+      spin.rotation.y = -55 * D + Math.sin(t * .07) * .6 + m.x * .25; tilt.rotation.x = .3 + m.y * .1;
+      beat = Math.max(0, beat - dt * 1.5); istDot.geometry.attributes.size.setX(0, .05 + beat * .05 + Math.sin(t * 3) * .006); istDot.geometry.attributes.size.needsUpdate = true;
+      leadVisuals(lpts, .0135); arcs.update(dt); pulses.update(dt);
+    },
+    labels: () => labels
+  };
+}
+
+// ================= B · City columns (interactive, 3 column types) =================
+function towersStyle() {
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(FOV, 1, .03, 60);
+  const k = .034, P = (lon, lat, y = 0) => new THREE.Vector3((lon + 33) * k, y, -(lat - 40) * k * 1.2);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x1a1a1e, 1.25));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.5); sun.position.set(-2, 5, 3); scene.add(sun);
+  const land = [];
+  for (let lat = -50; lat <= 78; lat += .75) for (let lon = -180; lon < 180; lon += .75) if (isLand(lon, lat)) land.push(P(lon, lat, 0));
+  const lp = makePoints(land.length, false, 16, 4); fillStatic(lp, land, LAND, 1, .0125); scene.add(lp);
+  const lpts = makePoints(leads.length, false, 16, 7); leads.forEach((l, i) => {const p = P(l.lon, l.lat, .004); lpts.geometry.attributes.position.setXYZ(i, p.x, p.y, p.z);}); scene.add(lpts);
+
+  // city footprint: soft disc sized by how many founders live there
+  const flat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
+  const discM = new THREE.MeshBasicMaterial({color: 0xffffff, transparent: true, opacity: .045, depthWrite: false});
+  const rimM = new THREE.MeshBasicMaterial({color: 0xffffff, transparent: true, opacity: .09, depthWrite: false, side: THREE.DoubleSide});
+  const hitM = new THREE.MeshBasicMaterial({visible: false}), hitG = new THREE.CylinderGeometry(.075, .075, 1, 10).translate(0, .5, 0);
+  const hits = cities.map((c, ci) => {
+    const r = .035 + Math.sqrt(c.n) * .0045, base = P(c.lon, c.lat, .001);
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(r, 48), discM); disc.position.copy(base); disc.quaternion.copy(flat); scene.add(disc);
+    const rim = new THREE.Mesh(new THREE.RingGeometry(r * .97, r, 64), rimM); rim.position.copy(base).setY(.0015); rim.quaternion.copy(flat); scene.add(rim);
+    const h = new THREE.Mesh(hitG, hitM); h.position.copy(base); h.userData.ci = ci; scene.add(h); return h;
+  });
+
+  // sold tickets per city; t = seconds since sold (drives the "fresh" glow)
+  const sold = cities.map(() => []);
+  leads.forEach(l => {if (l.st === 2) sold[l.ci].push({t: 9});});
+  const fresh = ci => sold[ci].reduce((m, s) => Math.max(m, 1 - s.t / 1.4), 0);
+  const goal = ci => Math.round(cities[ci].n * .3); // target: 30% of the city's founders
+  const HOT = new THREE.Color(1, 1, .92), col = new THREE.Color();
+
+  // --- type 1: glass tube filling toward the city's goal (kept quiet: volume = potential, signals are the subject) ---
+  const DIMF = new THREE.Color('#8C8672'), DIMM = new THREE.Color('#B3AC92');
+  function makeTube() {
+    const g = new THREE.Group(), U = .017, r = .026;
+    const glassM = new THREE.MeshStandardMaterial({color: 0xffffff, transparent: true, opacity: .1, roughness: .15, depthWrite: false, side: THREE.DoubleSide});
+    const lineM = new THREE.LineBasicMaterial({color: 0xffffff, transparent: true, opacity: .3});
+    const ringPts = []; for (let a = 0; a <= 48; a++) ringPts.push(new THREE.Vector3(Math.cos(a / 48 * 6.2832) * r, 0, Math.sin(a / 48 * 6.2832) * r));
+    const ringG = new THREE.BufferGeometry().setFromPoints(ringPts);
+    const items = cities.map((c, ci) => {
+      const base = P(c.lon, c.lat), gh = goal(ci) * U, w = .8 + Math.sqrt(c.n / 120) * .7;
+      const glass = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 1, 40, 1, true).translate(0, .5, 0), glassM); glass.position.copy(base); glass.scale.set(w, gh, w);
+      const lip = new THREE.LineLoop(ringG, lineM); lip.position.copy(base).setY(gh); lip.scale.set(w, 1, w);
+      const fillM = new THREE.MeshStandardMaterial({color: DIMF, emissive: ACC, emissiveIntensity: 0, roughness: .45, transparent: true, opacity: .8, depthWrite: false});
+      const fill = new THREE.Mesh(new THREE.CylinderGeometry(r * .78, r * .78, 1, 32).translate(0, .5, 0), fillM); fill.position.copy(base); fill.scale.x = fill.scale.z = w;
+      const menM = new THREE.MeshBasicMaterial({color: DIMM, transparent: true, opacity: .7}), men = new THREE.Mesh(new THREE.CircleGeometry(r * .78, 32), menM); men.quaternion.copy(flat); men.scale.setScalar(w);
+      g.add(glass, lip, fill, men); return {ci, base, gh, fill, fillM, men, menM, h: sold[ci].length * U};
+    });
+    return {group: g, top: ci => Math.max(items[ci].h, items[ci].gh), level: ci => items[ci].h,
+      update(dt) {items.forEach(it => {
+        it.h += (sold[it.ci].length * U - it.h) * Math.min(1, dt * 4); const f = fresh(it.ci);
+        it.fill.scale.y = Math.max(.001, it.h); it.men.position.copy(it.base).setY(it.h + .0015);
+        // a sale lights the tube for a moment, then it sinks back into the background
+        it.fillM.color.copy(DIMF).lerp(ACC, f); it.fillM.opacity = .8 + f * .2; it.fillM.emissiveIntensity = f * .8;
+        it.menM.color.copy(DIMM).lerp(HOT, f); it.menM.opacity = .7 + f * .3;
+      });}};
+  }
+
+  // --- type 2: thin light pillar with a glowing orb on top ---
+  function makeBeam() {
+    const g = new THREE.Group(), U = .022;
+    const lineM = new THREE.MeshBasicMaterial({color: ACC, transparent: true, opacity: .8, blending: THREE.AdditiveBlending, depthWrite: false});
+    const lineG = new THREE.CylinderGeometry(.0032, .0032, 1, 8).translate(0, .5, 0), dotG = new THREE.SphereGeometry(.011, 20, 14);
+    const items = cities.map((c, ci) => {
+      const base = P(c.lon, c.lat), line = new THREE.Mesh(lineG, lineM); line.position.copy(base);
+      const dot = new THREE.Mesh(dotG, new THREE.MeshBasicMaterial({color: ACC}));
+      const orb = glow([[0,'rgba(255,240,170,.9)'],[.18,'rgba(255,228,92,.45)'],[.5,'rgba(255,228,92,.08)'],[1,'rgba(0,0,0,0)']], .1);
+      const foot = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({color: ACC, transparent: true, opacity: .35, side: THREE.DoubleSide, depthWrite: false}));
+      foot.position.copy(base).setY(.002); foot.quaternion.copy(flat); foot.scale.setScalar(.022);
+      g.add(line, dot, orb, foot); return {ci, base, line, dot, orb, h: sold[ci].length * U};
+    });
+    return {group: g, top: ci => items[ci].h + .02, level: ci => items[ci].h,
+      update(dt, t) {items.forEach(it => {
+        it.h += (sold[it.ci].length * U - it.h) * Math.min(1, dt * 4); const f = fresh(it.ci);
+        it.line.scale.y = Math.max(.001, it.h); it.dot.position.copy(it.base).setY(it.h); it.orb.position.copy(it.dot.position);
+        it.orb.scale.setScalar(.09 + Math.sqrt(sold[it.ci].length) * .012 + f * .18 + Math.sin(t * 2 + it.ci) * .006);
+      });}};
+  }
+
+  // --- type 3: slowly turning spiral, one bead per sold ticket ---
+  function makeHelix() {
+    const g = new THREE.Group(), STEP = .024, R = .045;
+    const beads = new THREE.InstancedMesh(new THREE.SphereGeometry(.016, 16, 12), new THREE.MeshStandardMaterial({color: 0xffffff, emissive: ACC, emissiveIntensity: .45, roughness: .3}), 1000);
+    beads.frustumCulled = false; g.add(beads);
+    const axisM = new THREE.LineBasicMaterial({color: 0xffffff, transparent: true, opacity: .12});
+    const axes = cities.map(c => {const a = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 1, 0)]), axisM); a.position.copy(P(c.lon, c.lat)); g.add(a); return a;});
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), at = new THREE.Vector3();
+    const H = ci => sold[ci].length * STEP + .012;
+    return {group: g, top: ci => H(ci) + .01, level: ci => H(ci),
+      update(dt, t) {
+        let n = 0;
+        sold.forEach((st, ci) => {
+          const base = P(cities[ci].lon, cities[ci].lat); axes[ci].scale.y = H(ci) + .02;
+          st.forEach((s, j) => {
+            const kk = Math.min(1, s.t / .55), fall = Math.pow(1 - kk, 3) * .35, a = j * .95 + t * .35 + ci;
+            m4.compose(at.set(base.x + Math.cos(a) * R, .012 + j * STEP + fall, base.z + Math.sin(a) * R), q, one);
+            beads.setMatrixAt(n, m4); beads.setColorAt(n, col.copy(ACC).lerp(HOT, Math.max(0, 1 - s.t / 1.4) * .8)); n++;
+          });
+        });
+        beads.count = n; beads.instanceMatrix.needsUpdate = true; if (beads.instanceColor) beads.instanceColor.needsUpdate = true;
+      }};
+  }
+
+  const types = {tube: makeTube(), beam: makeBeam(), helix: makeHelix()};
+  Object.values(types).forEach(v => {v.group.visible = false; scene.add(v.group);});
+  let cur = types.tube; cur.group.visible = true;
+
+  const ist = P(...IST, 0);
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(.004, .004, .42, 12).translate(0, .21, 0), new THREE.MeshBasicMaterial({color: ACC, transparent: true, opacity: .7}));
+  beam.position.copy(ist); scene.add(beam);
+  const beamGlow = glow([[0,'rgba(255,236,140,.75)'],[.22,'rgba(255,228,92,.25)'],[1,'rgba(0,0,0,0)']], .6); beamGlow.position.copy(ist).setY(.05); scene.add(beamGlow);
+  const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({color: ACC, transparent: true, opacity: .5, side: THREE.DoubleSide})); ring.position.copy(ist).setY(.002); ring.quaternion.copy(flat); ring.scale.setScalar(.07); scene.add(ring);
+  const arcs = new Arcs(scene, .06), pulses = new Pulses(scene);
+
+  // ---- communication layer: every city has a standing channel to Istanbul with traffic flowing along it ----
+  const chanCurve = (from, lift = 1) => {const d = from.distanceTo(ist), mid = from.clone().add(ist).multiplyScalar(.5); mid.y = (.32 + d * .2) * lift; return new THREE.QuadraticBezierCurve3(from, mid, ist.clone().setY(.02));};
+  const chans = cities.map((c, ci) => {
+    const curve = chanCurve(P(c.lon, c.lat, .005)), pts = curve.getPoints(64);
+    const m = new THREE.LineBasicMaterial({color: 0xffffff, transparent: true, opacity: .07, depthWrite: false, blending: THREE.AdditiveBlending});
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), m); line.frustumCulled = false; scene.add(line);
+    return {curve, pts, m, hot: 0, k: 2 + Math.round(Math.sqrt(c.n) / 2), ci};
+  });
+  const NFLOW = chans.reduce((a, c) => a + c.k, 0), flow = makePoints(NFLOW, true, 16, 5); scene.add(flow);
+  const phase = Float32Array.from({length: NFLOW}, () => Math.random()), fv = new THREE.Vector3();
+  function flowUpdate(dt) {
+    const a = flow.geometry.attributes; let n = 0;
+    chans.forEach(ch => {
+      ch.hot = Math.max(0, ch.hot - dt * .45);
+      ch.m.opacity = .07 + ch.hot * .5; ch.m.color.copy(WHITE).lerp(ACC, ch.hot);
+      for (let j = 0; j < ch.k; j++, n++) {
+        phase[n] = (phase[n] + dt * (.11 + ch.hot * .35)) % 1; const u = phase[n] * 64, i = Math.floor(u);
+        fv.lerpVectors(ch.pts[i], ch.pts[Math.min(64, i + 1)], u - i);
+        const c = ch.hot > .05 ? col.copy(WHITE).lerp(ACC, ch.hot) : WHITE;
+        a.position.setXYZ(n, fv.x, fv.y, fv.z); a.color.setXYZ(n, c.r, c.g, c.b);
+        a.alpha.setX(n, (.22 + ch.hot * .6) * Math.sin(phase[n] * Math.PI)); a.size.setX(n, .014 + ch.hot * .012);
+      }
+    });
+    a.position.needsUpdate = a.color.needsUpdate = a.alpha.needsUpdate = a.size.needsUpdate = true;
+  }
+  const MSG_OUT = {color: new THREE.Color('#BFC8D6'), head: [.85, .9, 1], op: .28, size: .028, trail: 5, linger: .5};
+  const MSG_IN = {color: new THREE.Color('#E8E2CC'), head: [1, .96, .85], op: .32, size: .03, trail: 6, linger: .6};
+  const SALE = {trail: 18, linger: 2.4, op: 1, size: .075};
+
+  // ---- interaction: orbit, zoom to cursor, pan on the ground, hover, click to focus ----
+  const el = renderer.domElement, controls = new OrbitControls(camera, el);
+  Object.assign(controls, {enableDamping: true, dampingFactor: .08, zoomToCursor: true, screenSpacePanning: false, minDistance: .35, maxDistance: 8, minPolarAngle: .1, maxPolarAngle: 1.36, rotateSpeed: .6, zoomSpeed: .9, enabled: false});
+  const HOME = {pos: new THREE.Vector3(0, 3.05, 4.5), tgt: new THREE.Vector3(0, .1, -.3)};
+  camera.position.copy(HOME.pos); controls.target.copy(HOME.tgt);
+  let user = false, fly = null, swayT = 0, on = false, labels, beat = 0, hover = -1, down = null;
+  controls.addEventListener('start', () => {user = true; fly = null; $('hint').classList.add('used');});
+  const flyTo = (pos, tgt, dur, after) => {fly = {p0: camera.position.clone(), t0: controls.target.clone(), p1: pos, t1: tgt, t: 0, dur, after};};
+  const focus = ci => {const c = cities[ci], tgt = P(c.lon, c.lat, cur.top(ci) / 2 + .02); flyTo(tgt.clone().add(new THREE.Vector3(.35, .55, .75)), tgt, 1.1, () => user = true);};
+  const zoomBy = f => {const off = camera.position.clone().sub(controls.target).multiplyScalar(f); off.setLength(THREE.MathUtils.clamp(off.length(), controls.minDistance, controls.maxDistance));
+    flyTo(controls.target.clone().add(off), controls.target.clone(), .45, () => user = true);};
+  $('zin').onclick = () => zoomBy(.6); $('zout').onclick = () => zoomBy(1.6);
+  $('home').onclick = () => flyTo(HOME.pos.clone(), HOME.tgt.clone(), 1.2, () => {user = false; swayT = 0;});
+  document.querySelectorAll('[data-v]').forEach(b => b.onclick = () => {
+    cur.group.visible = false; cur = types[b.dataset.v]; cur.group.visible = true;
+    document.querySelectorAll('[data-v]').forEach(x => x.classList.toggle('on', x === b));
+  });
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), tip = $('tip');
+  el.addEventListener('pointermove', e => {
+    if (!on) return; const r = el.getBoundingClientRect(); ndc.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
+    ray.setFromCamera(ndc, camera); const hit = ray.intersectObjects(hits)[0]; hover = hit ? hit.object.userData.ci : -1;
+    el.style.cursor = hover >= 0 ? 'pointer' : (down ? 'grabbing' : 'grab');
+    if (hover >= 0) {
+      const c = cities[hover], pct = Math.round(c.won / c.n * 100), gl = goal(hover), sr = stage.getBoundingClientRect();
+      tip.innerHTML = `<b>${c.name}</b><div class="tr"><span>Bilet</span><b class="mono">${c.won}</b></div><div class="tr"><span>Hedef</span><b class="mono">${gl}</b></div><div class="bar"><i style="width:${Math.min(100, c.won / gl * 100)}%"></i></div><div class="tr"><span>Kurucu</span><b class="mono">${c.n}</b></div><div class="tr"><span>Dönüşüm</span><b class="mono">%${pct}</b></div><small>Odaklanmak için tıkla</small>`;
+      tip.style.transform = `translate(${e.clientX - sr.left + 16}px,${e.clientY - sr.top + 16}px)`; tip.classList.add('on');
+    } else tip.classList.remove('on');
+  });
+  el.addEventListener('pointerleave', () => {tip.classList.remove('on'); hover = -1;});
+  el.addEventListener('pointerdown', e => {if (on) down = [e.clientX, e.clientY];});
+  el.addEventListener('pointerup', e => {if (on && down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5 && hover >= 0) focus(hover); down = null;});
+  el.addEventListener('dblclick', () => {if (on && hover < 0) $('home').click();});
+
+  return {
+    scene, camera, sub: 'Sarı yaylar satılan biletler, beyaz izler ajanın konuşmaları. Silik tüpler şehrin potansiyeli.',
+    enter() {
+      on = true; controls.enabled = true; document.querySelectorAll('.b-only').forEach(e => e.hidden = false); el.style.cursor = 'grab';
+      labels = makeLabels([...topCities(6).map(({c, i}) => ({name: c.name, ci: i, world: v => v.copy(P(c.lon, c.lat, cur.top(i) + .045))})), {name: 'İstanbul', cls: 'ist', world: v => v.copy(ist).setY(.5)}]);
+    },
+    leave() {on = false; controls.enabled = false; tip.classList.remove('on'); document.querySelectorAll('.b-only').forEach(e => e.hidden = true); el.style.cursor = '';},
+    onWin(l) {
+      const c = cities[l.ci], ch = chans[l.ci], d = ch.curve.v0.distanceTo(ist); ch.hot = 1;
+      arcs.add(chanCurve(P(l.lon, l.lat, .005), 1.08), () => {sold[l.ci].push({t: 0}); pulses.add(ist.clone().setY(.004), .42, flat); beat = 1; arrive();}, 1.3 + d * .22, SALE);
+    },
+    onTouch(l) {
+      // agent writes from Istanbul; some leads answer back along the same path
+      const to = P(l.lon, l.lat, .005), d = to.distanceTo(ist), mid = to.clone().add(ist).multiplyScalar(.5); mid.y = .18 + d * .13;
+      arcs.add(new THREE.QuadraticBezierCurve3(ist.clone().setY(.02), mid, to), () => {
+        if (Math.random() < .5) setTimeout(() => arcs.add(new THREE.QuadraticBezierCurve3(to, mid.clone().setY(mid.y * 1.15), ist.clone().setY(.02)), null, .9 + d * .12, MSG_IN), 250 + Math.random() * 500);
+      }, .9 + d * .12, MSG_OUT);
+    },
+    update(dt, t, m) {
+      if (fly) {
+        fly.t += dt; const e = ease(Math.min(1, fly.t / fly.dur));
+        camera.position.lerpVectors(fly.p0, fly.p1, e); controls.target.lerpVectors(fly.t0, fly.t1, e); camera.lookAt(controls.target);
+        if (fly.t >= fly.dur) {const a = fly.after; fly = null; a && a();}
+      } else if (user) controls.update();
+      else {swayT += dt; const r = Math.min(1, swayT); camera.position.set(HOME.pos.x + Math.sin(swayT * .06) * 1.1 + m.x * .5 * r, HOME.pos.y - m.y * .35 * r, HOME.pos.z); controls.target.copy(HOME.tgt); camera.lookAt(HOME.tgt);}
+      sold.forEach(st => st.forEach(s => s.t += dt)); cur.update(dt, t);
+      hits.forEach((h, ci) => h.scale.y = cur.top(ci) + .1);
+      beat = Math.max(0, beat - dt * 1.4); beam.material.opacity = .55 + beat * .45; beamGlow.scale.setScalar(.5 + beat * .5 + Math.sin(t * 2.4) * .04);
+      leadVisuals(lpts, .016); flowUpdate(dt); arcs.update(dt); pulses.update(dt);
+    },
+    labels: () => labels
+  };
+}
+
+// ================= C · Orbit =================
+function orbitStyle() {
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(FOV, 1, .1, 60);
+  const sys = new THREE.Group(); scene.add(sys); sys.position.set(.35, -.15, 0);
+  const R = km => .62 + Math.sqrt(km / 10000) * 1.55;
+  const bd = (lon, lat) => {
+    const p1 = IST[1] * D, p2 = lat * D, dl = (lon - IST[0]) * D;
+    const brg = Math.atan2(Math.sin(dl) * Math.cos(p2), Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl));
+    const km = 6371 * Math.acos(Math.min(1, Math.sin(p1) * Math.sin(p2) + Math.cos(p1) * Math.cos(p2) * Math.cos(dl)));
+    return [brg, km];
+  };
+  const polar = (brg, km, y = 0) => new THREE.Vector3(Math.sin(brg) * R(km), y, -Math.cos(brg) * R(km));
+  const cpos = cities.map(c => {const [b, km] = bd(c.lon, c.lat); return polar(b, km, (c.lat - 40) * .012);});
+  // distance rings
+  const ringM = new THREE.LineBasicMaterial({color: 0x2C2C31, transparent: true, opacity: .9});
+  const rings = [2000, 5000, 10000].map(km => {const r = R(km), pts = []; for (let a = 0; a <= 128; a++) pts.push(new THREE.Vector3(Math.cos(a / 128 * 6.2832) * r, 0, Math.sin(a / 128 * 6.2832) * r));
+    sys.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), ringM)); return {km, r};});
+  // spokes
+  const spokeM = new THREE.LineBasicMaterial({color: 0xffffff, transparent: true, opacity: .05});
+  cpos.forEach(p => sys.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([p, p.clone().setLength(.36)]), spokeM)));
+  // stars for depth
+  const stars = []; for (let i = 0; i < 380; i++) {const v = new THREE.Vector3(rnd() - .5, rnd() - .5, rnd() - .5).normalize().multiplyScalar(6 + rnd() * 5); stars.push(v);}
+  const sp = makePoints(stars.length, true); fillStatic(sp, stars, WHITE, .16, .03); scene.add(sp);
+  // leads clustered around their city
+  const lposs = leads.map(l => {const c = cities[l.ci], rc = .05 + .07 * Math.sqrt(c.n / 100), th = l.u * 6.2832, ph = Math.acos(2 * l.v - 1), r = rc * Math.cbrt(l.w);
+    return cpos[l.ci].clone().add(new THREE.Vector3(r * Math.sin(ph) * Math.cos(th), r * Math.cos(ph) * .6, r * Math.sin(ph) * Math.sin(th)));});
+  const lpts = makePoints(leads.length, false); lposs.forEach((p, i) => lpts.geometry.attributes.position.setXYZ(i, p.x, p.y, p.z)); sys.add(lpts);
+  // İstanbul core + shell of connected founders
+  const core = new THREE.Mesh(new THREE.SphereGeometry(.085, 48, 48), new THREE.MeshBasicMaterial({color: ACC})); sys.add(core);
+  const coreGlow = glow([[0,'rgba(255,228,92,.9)'],[.12,'rgba(255,228,92,.45)'],[.35,'rgba(255,228,92,.10)'],[1,'rgba(0,0,0,0)']], 1.3); sys.add(coreGlow);
+  const shell = new THREE.Group(); sys.add(shell);
+  const SL = 1000, slots = []; for (let j = 0; j < SL; j++) {const i = (j * 389) % SL, y = 1 - (i + .5) / SL * 2, r = Math.sqrt(1 - y * y), th = i * 2.39996; slots.push(new THREE.Vector3(Math.cos(th) * r, y, Math.sin(th) * r).multiplyScalar(.3));}
+  const shp = makePoints(SL, true); fillStatic(shp, slots, ACC, 0, .022); shell.add(shp);
+  const lit = new Float32Array(SL); // 0 = empty, >0 = time since lit
+  leads.forEach(l => {if (l.slot >= 0) lit[l.slot] = 9;});
+  const flat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
+  const arcs = new Arcs(sys, .04), pulses = new Pulses(sys);
+  let labels, beat = 0;
+  return {
+    scene, camera, sub: 'İstanbul merkezde. Her şehir gerçek yönünde ve uzaklığında; her bilet merkeze uçup kabuğa katılıyor.',
+    enter() {
+      labels = makeLabels([
+        ...topCities(6).map(({c, i}) => ({name: c.name, ci: i, world: v => v.copy(cpos[i]).setY(cpos[i].y + .12).applyMatrix4(sys.matrixWorld)})),
+        {name: 'İstanbul', cls: 'ist', world: v => v.set(0, .42, 0).applyMatrix4(sys.matrixWorld)},
+        ...rings.map(r => ({name: r.km.toLocaleString('tr-TR') + ' km', cls: 'dim mono', world: v => v.set(r.r + .04, 0, 0).applyMatrix4(sys.matrixWorld)}))
+      ]);
+    },
+    onWin(l) {
+      const p0 = lposs[leads.indexOf(l)], p1 = p0.clone().setLength(.31), mid = p0.clone().multiplyScalar(.45); mid.y += .55 + p0.length() * .12;
+      arcs.add(new THREE.QuadraticBezierCurve3(p0, mid, p1), () => {lit[l.slot] = .001; pulses.add(new THREE.Vector3(), .55, flat); beat = 1; arrive();}, 1.2 + p0.length() * .35);
+    },
+    update(dt, t, m) {
+      camera.position.set(m.x * .5, 2.15 - m.y * .3, 4.7); camera.lookAt(.25, -.25, 0);
+      sys.rotation.y = t * .045; shell.rotation.y = t * .22; shell.rotation.x = Math.sin(t * .13) * .2;
+      beat = Math.max(0, beat - dt * 1.5); core.scale.setScalar(1 + beat * .45); coreGlow.scale.setScalar(1.3 + beat * .6 + Math.sin(t * 2) * .05);
+      const a = shp.geometry.attributes;
+      for (let i = 0; i < SL; i++) if (lit[i] > 0) {lit[i] += dt; const f = Math.max(0, 1 - lit[i] / 1.2); a.alpha.setX(i, .9); a.size.setX(i, .022 + f * .05); a.color.setXYZ(i, 1, 1 - f * .03, .36 + f * .55);}
+      a.alpha.needsUpdate = a.size.needsUpdate = a.color.needsUpdate = true;
+      leadVisuals(lpts, .02); arcs.update(dt); pulses.update(dt);
+    },
+    labels: () => labels
+  };
+}
+
+// ---------- overlay state ----------
+function league() {
+  const top = topCities(5), mx = top[0].c.won || 1;
+  $('league').innerHTML = top.map(({c}, k) => `<div class="row"><span style="color:var(--nightDim)">${k + 1}</span><span>${c.name}</span><b class="mono" style="font-weight:500">${c.won}</b><div class="b"><i style="width:${c.won / mx * 100}%"></i></div></div>`).join('');
+}
+let msTimer;
+function arrive() {
+  shown = Math.min(orders, shown + 1); $('ord').textContent = shown; league();
+  if (shown % 10 === 0 && active !== styles.orbit) {$('msN').textContent = shown; $('ms').classList.add('on'); clearTimeout(msTimer); msTimer = setTimeout(() => $('ms').classList.remove('on'), 1600);}
+}
+league();
+
+// ---------- simulation ----------
+function tick() {
+  const l = leads[Math.floor(Math.random() * leads.length)]; if (l.st >= 2) return;
+  const r = Math.random();
+  if (r < .3) {win(l); l.f = 1; active.onWin(l);}
+  else if (r < .38) {l.st = 3; l.f = 1; $('respect').textContent = ++respect;}
+  else {l.f = 1; if (!l.st) {l.st = 1; $('touch').textContent = ++touched;} active.onTouch && active.onTouch(l);}
+}
+setInterval(tick, 620);
+
+// ---------- run ----------
+const styles = {globe: globeStyle(), towers: towersStyle(), orbit: orbitStyle()};
+let active;
+function setStyle(key) {
+  if (active && active.leave) active.leave();
+  active = styles[key]; active.enter(); $('sub').textContent = active.sub;
+  shown = orders; $('ord').textContent = shown; league();
+  document.querySelectorAll('[data-s]').forEach(e => e.classList.toggle('on', e.dataset.s === key));
+}
+document.querySelectorAll('[data-s]').forEach(e => e.addEventListener('click', () => setStyle(e.dataset.s)));
+function resize() {
+  W = stage.clientWidth; H = stage.clientHeight; renderer.setSize(W, H, false);
+  Object.values(styles).forEach(s => {s.camera.aspect = W / H; s.camera.updateProjectionMatrix();});
+  const sc = renderer.getPixelRatio() * H / (2 * Math.tan(FOV / 2 * D)); mats.forEach(m => {m.uniforms.uScale.value = sc; m.uniforms.uMax.value = m.userData.maxPx * renderer.getPixelRatio();});
+}
+addEventListener('resize', resize); resize();
+const mouse = {x: 0, y: 0, tx: 0, ty: 0};
+stage.addEventListener('pointermove', e => {const r = stage.getBoundingClientRect(); mouse.tx = (e.clientX - r.left) / r.width * 2 - 1; mouse.ty = (e.clientY - r.top) / r.height * 2 - 1;});
+stage.addEventListener('pointerleave', () => {mouse.tx = mouse.ty = 0;});
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+setStyle(new URLSearchParams(location.search).get('s') || 'towers');
+const clock = new THREE.Clock();
+(function frame() {
+  const dt = Math.min(.05, clock.getDelta()), t = clock.elapsedTime * (reduce ? .3 : 1);
+  mouse.x += (mouse.tx - mouse.x) * Math.min(1, dt * 3); mouse.y += (mouse.ty - mouse.y) * Math.min(1, dt * 3);
+  leads.forEach(l => {if (l.f > 0) l.f = Math.max(0, l.f - dt * .8);});
+  active.update(dt, t, mouse); renderer.render(active.scene, active.camera); placeLabels(active.labels(), active.camera);
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

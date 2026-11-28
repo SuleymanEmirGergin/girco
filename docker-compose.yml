@@ -1,0 +1,99 @@
+# Base file = production (Coolify). Local-only ports and the test DB live in docker-compose.override.yml.
+x-db-url: &db-url postgresql://girco:${POSTGRES_PASSWORD:-girco}@postgres:5432/girco
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: girco
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-girco}
+      POSTGRES_DB: girco
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # init scripts run only on an empty volume
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/10-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U girco -d girco"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  agent:
+    build:
+      context: .
+      dockerfile: Dockerfile.agent
+    environment:
+      DATABASE_URL: *db-url
+      SANDBOX_BASE_URL: ${SANDBOX_BASE_URL:-http://fake:8001}
+      SANDBOX_API_KEY: ${SANDBOX_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      LLM_MODEL_SMALL: ${LLM_MODEL_SMALL:-gpt-5-mini}
+      LLM_MODEL_MID: ${LLM_MODEL_MID:-gpt-5}
+      LLM_PRICE_SMALL_IN: ${LLM_PRICE_SMALL_IN:-0.25}
+      LLM_PRICE_SMALL_OUT: ${LLM_PRICE_SMALL_OUT:-2.0}
+      LLM_PRICE_MID_IN: ${LLM_PRICE_MID_IN:-1.25}
+      LLM_PRICE_MID_OUT: ${LLM_PRICE_MID_OUT:-10.0}
+      C_OPT: ${C_OPT:-1.5}
+      C_TOUCH: ${C_TOUCH:-0.03}
+      LLM_COST_CAP_USD: ${LLM_COST_CAP_USD:-130.0}
+      MAX_TOUCHES: ${MAX_TOUCHES:-5}
+      MIN_GAP_DAYS: ${MIN_GAP_DAYS:-2}
+      SIM_DAYS: ${SIM_DAYS:-21}
+      CONCURRENCY: ${CONCURRENCY:-20}
+      DEFAULT_LANG: ${DEFAULT_LANG:-tr}
+      TICK_INTERVAL_S: ${TICK_INTERVAL_S:-0.0}
+      YES_MIN_CONFIDENCE: ${YES_MIN_CONFIDENCE:-0.85}
+      CANARY_LEADS: ${CANARY_LEADS:-0}
+      KILL_FILE: /app/control/KILL
+    volumes:
+      - control:/app/control
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    environment:
+      DATABASE_URL: *db-url
+      WEB_PASSWORD: ${WEB_PASSWORD:?set WEB_PASSWORD}
+    expose:
+      - "3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Jury link: no password, GET/HEAD only (proxy.ts returns 405 for writes, forms are hidden).
+  web-demo:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    environment:
+      DATABASE_URL: *db-url
+      DEMO_READONLY: "1"
+    expose:
+      - "3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  fake:
+    profiles: [fake]
+    build:
+      context: .
+      dockerfile: Dockerfile.fake
+    environment:
+      FAKE_ADMIN: "1"
+      DAY_ADVANCE: ${DAY_ADVANCE:-poll}
+      CHAOS: ${CHAOS:-}
+    expose:
+      - "8001"
+
+volumes:
+  pgdata:
+  control:

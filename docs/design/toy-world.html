@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GirCo — Oyuncak dünya (örnek veri)</title>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<style>
+:root{--bg:#F5F5F2;--card:#FFFFFF;--ink:#0B0B0C;--dim:#5F5F64;--line:#E2E2DC;--accent:#FFE45C}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);font-family:-apple-system,"SF Pro Display",Inter,system-ui,sans-serif;font-size:14px;line-height:1.43;-webkit-font-smoothing:antialiased}
+.mono{font-family:ui-monospace,"SF Mono","JetBrains Mono",monospace;letter-spacing:0}
+.wrap{max-width:1344px;margin:0 auto;padding:16px 32px 48px}
+header{display:flex;align-items:center;gap:28px;height:60px;margin-bottom:16px}
+.logo{font-size:21px;font-weight:700;letter-spacing:-.3px}
+nav{display:flex;gap:2px;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:4px}
+nav a{padding:7px 15px;border-radius:999px;color:var(--dim);text-decoration:none;font-size:13px;font-weight:500}
+nav a.on{background:var(--ink);color:#fff}
+.stage{position:relative;height:620px;border-radius:20px;overflow:hidden;background:linear-gradient(180deg,#F5F5F2 0%,#EDEDE8 100%);border:1px solid var(--line)}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab}
+.ov{position:absolute;z-index:2}
+.title{left:32px;top:28px;pointer-events:none}
+.title h2{font-size:40px;font-weight:600;letter-spacing:0;line-height:1.1}
+.title p{color:var(--dim);font-size:15px;margin-top:6px;max-width:440px}
+.count{display:flex;align-items:flex-end;gap:12px;margin-top:18px}
+.big{font-size:56px;font-weight:600;line-height:1;font-variant-numeric:tabular-nums;position:relative;padding-bottom:10px}
+.big:after{content:"";position:absolute;left:2px;bottom:0;width:40px;height:5px;border-radius:3px;background:var(--accent)}
+.count .lbl{color:var(--dim);font-size:14px;padding-bottom:12px}
+.league{left:24px;bottom:24px;width:256px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px 16px}
+.league .hd{display:flex;justify-content:space-between;font-weight:600}
+.league .hd span{font-size:12px;color:var(--dim);font-weight:500}
+.league .row{display:grid;grid-template-columns:16px 1fr auto;gap:8px;align-items:center;font-size:13px;margin-top:10px}
+.league .row>span:first-child{color:var(--dim)}
+.league .row .b{grid-column:2/4;height:4px;border-radius:2px;background:#EFEFEA;overflow:hidden;margin-top:3px}
+.league .row .b i{display:block;height:100%;background:var(--accent);transition:width .6s}
+.ctl{right:24px;bottom:24px;display:flex;flex-direction:column;gap:8px}
+.ctl button{width:38px;height:38px;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-size:18px;display:grid;place-items:center;cursor:pointer;transition:background .2s}
+.ctl button:hover{background:var(--accent)}
+#labels{position:absolute;inset:0;z-index:1;pointer-events:none}
+.lab{position:absolute;left:0;top:0;font-size:12px;font-weight:600;white-space:nowrap;background:rgba(255,255,255,.92);border:1px solid var(--line);border-radius:999px;padding:2px 8px;transition:opacity .3s;will-change:transform}
+.lab span{color:var(--dim);font-weight:500;margin-left:5px}
+.lab.ist{background:var(--ink);color:#fff;border-color:var(--ink)}
+.lab.ist span{color:var(--accent)}
+.foot{color:var(--dim);font-size:12px;text-align:center;margin-top:16px}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header>
+    <div class="logo">GirCo</div>
+    <nav aria-label="Ana menü"><a class="on" href="#">Genel bakış</a><a href="#">Leadler</a><a href="#">Kapı</a><a href="#">Kalibrasyon</a><a href="#">Panel</a></nav>
+  </header>
+  <section class="stage" id="stage" aria-label="Diaspora'dan İstanbul'a canlı bağlantı sahnesi">
+    <canvas id="gl"></canvas>
+    <div id="labels"></div>
+    <div class="ov title">
+      <h2>Diaspora → İstanbul</h2>
+      <p>Ajan her şehirle konuşuyor. Sarı yay, İstanbul'a bağlanan bir kurucu.</p>
+      <div class="count"><span class="big" id="ord">241</span><span class="lbl">kurucu bağlandı</span></div>
+    </div>
+    <div class="ov league"><div class="hd">Bölge ligi<span>bağlantı</span></div><div id="league"></div></div>
+    <div class="ov ctl"><button id="zin" aria-label="Yakınlaş">+</button><button id="zout" aria-label="Uzaklaş">−</button><button id="home" aria-label="Görünümü sıfırla">⟲</button></div>
+  </section>
+  <p class="foot">Taslak · oyuncak dünya stili · tüm rakamlar örnek veridir</p>
+</main>
+
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {geoEquirectangular, geoPath} from 'https://cdn.jsdelivr.net/npm/d3-geo@3/+esm';
+import * as topojson from 'https://cdn.jsdelivr.net/npm/topojson-client@3/+esm';
+
+THREE.ColorManagement.enabled = false; // hex values render as written
+const D = Math.PI / 180, C = s => new THREE.Color(s);
+const INK = C('#0B0B0C'), ACC = C('#FFE45C'), WARM = C('#8C8273'), ROOF = C('#D6D6D0'), WHITE = C('#FFFFFF');
+const IST = [28.97, 41.01];
+const $ = id => document.getElementById(id);
+const stage = $('stage'), labelsEl = $('labels');
+const renderer = new THREE.WebGLRenderer({canvas: $('gl'), antialias: true, alpha: true, preserveDrawingBuffer: true});
+renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setClearColor(0, 0);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+let W = 1, H = 1;
+const ease = k => k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+
+// ---------- data (sample) ----------
+const cities = [['New York',-74,40.7,120,'ABD Doğu'],['San Francisco',-122.4,37.8,95,'ABD Batı'],['Austin',-97.7,30.3,60,'ABD İç'],['Boston',-71,42.4,55,'ABD Doğu'],['Seattle',-122.3,47.6,45,'ABD Batı'],['Chicago',-87.6,41.9,45,'ABD İç'],['Los Angeles',-118.2,34,50,'ABD Batı'],['Miami',-80.2,25.8,30,'ABD Doğu'],['Toronto',-79.4,43.7,50,'Kanada'],
+ ['Berlin',13.4,52.5,70,'DACH'],['Londra',-0.1,51.5,75,'Birleşik Krallık'],['Amsterdam',4.9,52.4,45,'Benelüks'],['Münih',11.6,48.1,40,'DACH'],['Paris',2.35,48.9,35,'Fransa'],['Zürih',8.5,47.4,25,'DACH'],['Stockholm',18.1,59.3,20,'İskandinavya'],['Viyana',16.4,48.2,20,'DACH'],['Brüksel',4.35,50.85,20,'Benelüks'],
+ ['Dubai',55.3,25.2,45,'Körfez'],['Doha',51.5,25.3,20,'Körfez'],['Bakü',49.9,40.4,20,'Kafkasya'],['Tiflis',44.8,41.7,15,'Kafkasya']].map(c => ({name: c[0], lon: c[1], lat: c[2], n: c[3], reg: c[4], won: 0}));
+const NTOT = cities.reduce((a, c) => a + c.n, 0);
+let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const pick = (r = Math.random()) => {let x = r * NTOT; for (let i = 0; i < cities.length; i++) if ((x -= cities[i].n) < 0) return i; return 0;};
+let orders = 241;
+for (let i = 0; i < orders; i++) cities[pick(rnd())].won++;
+
+// ---------- map projection (same as night mockup B) ----------
+const k = .034, P = (lon, lat, y = 0) => new THREE.Vector3((lon + 33) * k, y, -(lat - 40) * k * 1.2);
+const LL = (x, z) => [x / k - 33, 40 - z / (k * 1.2)];
+const isLand = await (async () => {
+  const w = 1440, h = 720, c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', {willReadFrequently: true});
+  try {
+    const topo = await (await fetch('https://cdn.jsdelivr.net/npm/world-atlas@2/land-110m.json')).json();
+    x.beginPath(); geoPath(geoEquirectangular().scale(w / (2 * Math.PI)).translate([w / 2, h / 2]), x)(topojson.feature(topo, topo.objects.land)); x.fill();
+  } catch (e) {/* offline: no land layer */}
+  const px = x.getImageData(0, 0, w, h).data;
+  return (lon, lat) => {const X = ((Math.round((lon + 180) / 360 * w) % w) + w) % w, Y = Math.round((90 - lat) / 180 * h); return Y >= 0 && Y < h && px[(Y * w + X) * 4 + 3] > 0;};
+})();
+
+// ---------- scene, light ----------
+const scene = new THREE.Scene();
+const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, .1, 60);
+scene.add(new THREE.HemisphereLight(0xffffff, 0xC9C3B2, 2.1));
+const sun = new THREE.DirectionalLight(0xffffff, 1.5); sun.position.set(-2.4, 5, 2.2); sun.castShadow = true;
+Object.assign(sun.shadow.camera, {left: -4.6, right: 4.6, top: 3.2, bottom: -3.2, near: .5, far: 14});
+sun.shadow.mapSize.set(1024, 1024); sun.shadow.bias = -.0005; sun.shadow.normalBias = .004;
+scene.add(sun, sun.target);
+
+// water: pale floor that fades into the stage gradient
+const fc = document.createElement('canvas'); fc.width = fc.height = 256; const fx = fc.getContext('2d');
+const fg = fx.createRadialGradient(128, 128, 0, 128, 128, 128); fg.addColorStop(0, 'rgba(232,230,221,1)'); fg.addColorStop(.72, 'rgba(232,230,221,1)'); fg.addColorStop(1, 'rgba(232,230,221,0)');
+fx.fillStyle = fg; fx.fillRect(0, 0, 256, 256);
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({map: new THREE.CanvasTexture(fc), transparent: true, depthWrite: false}));
+floor.rotation.x = -Math.PI / 2; floor.scale.set(9.6, 4.4, 1); floor.renderOrder = -1; scene.add(floor);
+
+// ---------- instancing helper ----------
+const m4 = new THREE.Matrix4(), qq = new THREE.Quaternion(), pos = new THREE.Vector3(), scl = new THREE.Vector3(), YAX = new THREE.Vector3(0, 1, 0), v3 = new THREE.Vector3(), col = new THREE.Color();
+function inst(geo, mat, list, place, color) {
+  const m = new THREE.InstancedMesh(geo, mat, Math.max(1, list.length));
+  list.forEach((it, i) => {place(it); m4.compose(pos, qq, scl); m.setMatrixAt(i, m4); m.setColorAt(i, color(it));});
+  m.count = list.length; scene.add(m); return m;
+}
+const flatMat = (o = {}) => new THREE.MeshStandardMaterial({color: 0xffffff, flatShading: true, roughness: 1, metalness: 0, ...o});
+
+// ---------- land: raised hex tiles on a sampled grid ----------
+const HR = .042, SX = Math.sqrt(3) * HR, SZ = 1.5 * HR, EX = 3.8, EZ = 1.6, HC = .03;
+const ist = P(...IST);
+const hubs = cities.map(c => P(c.lon, c.lat)).concat([ist]);
+const near = (x, z, r) => hubs.some(h => (h.x - x) ** 2 + (h.z - z) ** 2 < r * r);
+const cells = [];
+for (let row = -Math.ceil(EZ / SZ); row <= Math.ceil(EZ / SZ); row++) for (let cc = -Math.ceil(EX / SX) - 1; cc <= Math.ceil(EX / SX) + 1; cc++) {
+  const x = cc * SX + (row & 1 ? SX / 2 : 0), z = row * SZ, e = (x / EX) ** 2 + (z / EZ) ** 2;
+  if (e > 1 || (e > .8 && rnd() < (e - .8) / .2)) continue; // ragged diorama edge
+  const city = near(x, z, .12);
+  if (!isLand(...LL(x, z)) && !near(x, z, .08)) continue;
+  const h = city ? HC : .02 + .03 * (.5 + .5 * Math.sin(x * 2.1 + z * 3.3) * Math.cos(x * 1.3 - z * 2.7)) + rnd() * .01;
+  cells.push({x, z, h, city, c: rnd()});
+}
+const SAND = C('#E4DFD0'), SAND2 = C('#EEEADF');
+const land = inst(new THREE.CylinderGeometry(HR * .94, HR * .94, 1, 6).translate(0, .5, 0), flatMat(), cells,
+  c => {pos.set(c.x, 0, c.z); qq.identity(); scl.set(1, c.h, 1);}, c => col.copy(SAND).lerp(SAND2, c.city ? .8 : c.c));
+land.receiveShadow = true;
+
+// trees: a few low-poly cones, away from the cities
+const trees = [];
+cells.forEach(c => {if (!c.city && !near(c.x, c.z, .17) && rnd() < .06) for (let j = 0, n = 1 + Math.floor(rnd() * 3); j < n; j++) trees.push({x: c.x + (rnd() - .5) * HR, z: c.z + (rnd() - .5) * HR, y: c.h, s: .7 + rnd() * .6});});
+const treeM = inst(new THREE.ConeGeometry(.017, .052, 6).translate(0, .026, 0), flatMat({color: 0x9FA88F}), trees,
+  t => {pos.set(t.x, t.y, t.z); qq.setFromAxisAngle(YAX, t.s * 9); scl.setScalar(t.s);}, () => WHITE);
+treeM.castShadow = true;
+
+// ---------- cities: clusters of boxy buildings, size by founders ----------
+const blds = [], cityTop = [];
+function cluster(ci, cx, cz, count, hmax, sp, skip = 0) {
+  const rot = rnd() * Math.PI, cs = Math.cos(rot), sn = Math.sin(rot), slots = [];
+  for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) slots.push([i, j, Math.hypot(i, j) + rnd() * 1.1]);
+  slots.sort((a, b) => a[2] - b[2]);
+  for (let s = skip; s < count + skip; s++) {
+    const [i, j] = slots[s], lx = (i + (rnd() - .5) * .25) * sp, lz = (j + (rnd() - .5) * .25) * sp;
+    const h = hmax * (s === skip ? 1 : .28 + .62 * rnd() * (1 - (s - skip) / count * .5));
+    blds.push({ci, x: cx + lx * cs - lz * sn, z: cz + lx * sn + lz * cs, w: sp * (.56 + .24 * rnd()), d: sp * (.56 + .24 * rnd()), h, rot: -rot, gable: h < .055 && rnd() < .75});
+  }
+}
+cities.forEach((c, ci) => {
+  const p = P(c.lon, c.lat), count = 4 + Math.round((c.n - 15) / 105 * 6), hmax = .05 + .15 * Math.sqrt(c.n / 120);
+  cluster(ci, p.x, p.z, count, hmax, .056 + Math.sqrt(c.n / 120) * .012);
+  cityTop.push(p.setY(HC + hmax + .02));
+});
+cluster(22, ist.x, ist.z, 9, .075, .062, 5); // İstanbul: the mosque takes the middle slots
+const istTop = ist.clone().setY(.2);
+
+const wc = document.createElement('canvas'); wc.width = 32; wc.height = 64; const wx = wc.getContext('2d');
+wx.fillStyle = '#FAFAF7'; wx.fillRect(0, 0, 32, 64); wx.fillStyle = '#E0E2E4';
+for (let r = 0; r < 5; r++) for (let q = 0; q < 2; q++) wx.fillRect(6 + q * 13, 6 + r * 11.5, 7, 6);
+const wtex = new THREE.CanvasTexture(wc); wtex.anisotropy = 4;
+const place = (b, y, sx, sy, sz) => {pos.set(b.x, y, b.z); qq.setFromAxisAngle(YAX, b.rot); scl.set(sx, sy, sz);};
+const bodies = inst(new THREE.BoxGeometry(1, 1, 1).translate(0, .5, 0), flatMat({map: wtex, roughness: .9}), blds, b => place(b, HC, b.w, b.h, b.d), () => WHITE);
+const slabs = blds.filter(b => !b.gable), gables = blds.filter(b => b.gable);
+const slabM = inst(new THREE.BoxGeometry(1, 1, 1).translate(0, .5, 0), flatMat(), slabs, b => place(b, HC + b.h, b.w * 1.08, .008, b.d * 1.08), () => ROOF);
+const prism = new THREE.ExtrudeGeometry(new THREE.Shape([new THREE.Vector2(-.56, 0), new THREE.Vector2(.56, 0), new THREE.Vector2(0, .5)]), {depth: 1.08, bevelEnabled: false}).translate(0, 0, -.54);
+const gableM = inst(prism, flatMat(), gables, b => place(b, HC + b.h, b.w, b.w, b.d), () => ROOF);
+[bodies, slabM, gableM].forEach(m => m.castShadow = true);
+
+// İstanbul landmark: abstract mosque, dome + two minarets
+const white = flatMat({color: 0xFAFAF7}), roofM = flatMat({color: 0xDCDCD6});
+const mosque = new THREE.Group(); mosque.position.set(ist.x, HC, ist.z); mosque.scale.setScalar(1.5); scene.add(mosque);
+const addM = (geo, mat, x, y, z) => {const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; mosque.add(m); return m;};
+addM(new THREE.BoxGeometry(.14, .035, .14), white, 0, .0175, 0);
+addM(new THREE.CylinderGeometry(.052, .056, .03, 8), white, 0, .05, 0);
+const dome = addM(new THREE.SphereGeometry(.054, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2), roofM, 0, .065, 0);
+addM(new THREE.ConeGeometry(.007, .03, 6), roofM, 0, .132, 0);
+[[-.09, -.09], [.09, .09]].forEach(([x, z]) => {
+  addM(new THREE.CylinderGeometry(.008, .011, .2, 6), white, x, .1, z);
+  addM(new THREE.CylinderGeometry(.014, .014, .007, 6), white, x, .15, z);
+  addM(new THREE.ConeGeometry(.012, .04, 6), roofM, x, .22, z);
+});
+
+// sale flash: roofs (and a hint on the walls) turn yellow for a moment
+const flash = new Float32Array(23);
+const bIdx = new Map(slabs.map((b, i) => [b, i])), gIdx = new Map(gables.map((b, i) => [b, i]));
+const PALE = C('#FFF4B8');
+function flashUpdate(dt) {
+  let any = false;
+  blds.forEach((b, i) => {
+    const f = flash[b.ci]; if (f <= 0 && !b.lit) return; b.lit = f > 0; any = true;
+    const ff = f * f * (3 - 2 * f);
+    bodies.setColorAt(i, col.copy(WHITE).lerp(PALE, ff));
+    const rc = col.copy(ROOF).lerp(ACC, ff);
+    if (b.gable) gableM.setColorAt(gIdx.get(b), rc); else slabM.setColorAt(bIdx.get(b), rc);
+  });
+  dome.material.color.copy(C('#DCDCD6')).lerp(ACC, flash[22]);
+  for (let i = 0; i < 23; i++) flash[i] = Math.max(0, flash[i] - dt / 1.6);
+  if (any) [bodies, slabM, gableM].forEach(m => m.instanceColor.needsUpdate = true);
+}
+
+// ---------- points (ortho: size in world units) ----------
+const ptMats = [];
+function makePoints(n) {
+  const g = new THREE.BufferGeometry();
+  for (const [name, sz] of [['position', 3], ['color', 3], ['alpha', 1], ['size', 1], ['rim', 1]]) g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(n * sz), sz));
+  const m = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, uniforms: {uScale: {value: 1}, uInk: {value: INK}},
+    vertexShader: `uniform float uScale;attribute vec3 color;attribute float alpha;attribute float size;attribute float rim;varying vec3 vC;varying float vA;varying float vR;
+      void main(){vC=color;vA=alpha;vR=rim;gl_PointSize=max(1.5,size*uScale);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+    fragmentShader: `uniform vec3 uInk;varying vec3 vC;varying float vA;varying float vR;
+      void main(){float r=length(gl_PointCoord-.5);float a=smoothstep(.5,.4,r)*vA;if(a<.01)discard;gl_FragColor=vec4(mix(vC,uInk,smoothstep(.27,.35,r)*vR),a);}`
+  });
+  ptMats.push(m); const p = new THREE.Points(g, m); p.frustumCulled = false; p.renderOrder = 6; scene.add(p); return p;
+}
+
+// ---------- arcs + trails ----------
+const NH = 1200;
+class Arcs {
+  constructor() {this.list = []; this.heads = makePoints(NH);}
+  add(curve, onArrive, dur, o) {
+    const N = 90, r = {pts: curve.getPoints(N), N, t: 0, dur, onArrive, arrived: false, o, objs: []};
+    if (o.tube) { // sale: yellow tube with a thin ink outline (back faces of a fatter tube)
+      const inner = new THREE.Mesh(new THREE.TubeGeometry(curve, N, o.tube, 6), new THREE.MeshBasicMaterial({color: ACC, transparent: true, depthWrite: false}));
+      const outer = new THREE.Mesh(new THREE.TubeGeometry(curve, N, o.tube * 1.8, 6), new THREE.MeshBasicMaterial({color: INK, transparent: true, opacity: .55, side: THREE.BackSide, depthWrite: false}));
+      inner.renderOrder = 5; outer.renderOrder = 4; r.objs.push([inner, 1], [outer, .55]); r.seg = 36;
+    } else {
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(r.pts), new THREE.LineBasicMaterial({color: o.color, transparent: true, opacity: o.op, depthWrite: false}));
+      line.renderOrder = 3; r.objs.push([line, o.op]); r.seg = 0;
+    }
+    r.objs.forEach(([m]) => {m.frustumCulled = false; m.geometry.setDrawRange(0, 0); scene.add(m);});
+    this.list.push(r);
+  }
+  update(dt) {
+    const a = this.heads.geometry.attributes; let h = 0;
+    this.list = this.list.filter(r => {
+      r.t += dt; const kk = Math.min(1, r.t / r.dur), i = Math.floor(ease(kk) * r.N), o = r.o;
+      r.objs.forEach(([m]) => m.geometry.setDrawRange(0, r.seg ? i * r.seg : Math.max(2, i + 1)));
+      if (kk < 1) for (let j = 0; j <= o.trail && h < NH; j++) {
+        const p = r.pts[Math.max(0, i - j * 2)], f = 1 - j / (o.trail + 1);
+        a.position.setXYZ(h, p.x, p.y, p.z); a.color.setXYZ(h, o.head.r, o.head.g, o.head.b);
+        a.alpha.setX(h, j ? f * .8 : 1); a.size.setX(h, o.size * (j ? .35 + f * .45 : 1)); a.rim.setX(h, o.rim ? (j ? .6 : 1) : 0); h++;
+      }
+      if (kk >= 1 && !r.arrived) {r.arrived = true; r.onArrive && r.onArrive();}
+      if (kk >= 1) {
+        const f = 1 - (r.t - r.dur) / o.linger; r.objs.forEach(([m, op]) => m.material.opacity = op * Math.max(0, f));
+        if (f <= 0) {r.objs.forEach(([m]) => {scene.remove(m); m.geometry.dispose(); m.material.dispose();}); return false;}
+      }
+      return true;
+    });
+    for (; h < NH; h++) a.alpha.setX(h, 0);
+    a.position.needsUpdate = a.color.needsUpdate = a.alpha.needsUpdate = a.size.needsUpdate = a.rim.needsUpdate = true;
+  }
+}
+const arcs = new Arcs();
+
+// yellow ring pulse (with an ink edge so it reads on cream)
+const ringY = new THREE.RingGeometry(.8, 1, 48), ringK = new THREE.RingGeometry(1, 1.06, 48), pulses = [];
+function pulse(p, s) {
+  const g = new THREE.Group(); g.position.copy(p); g.rotation.x = -Math.PI / 2;
+  g.add(new THREE.Mesh(ringY, new THREE.MeshBasicMaterial({color: ACC, transparent: true, depthWrite: false})), new THREE.Mesh(ringK, new THREE.MeshBasicMaterial({color: INK, transparent: true, depthWrite: false})));
+  g.renderOrder = 2; scene.add(g); pulses.push({g, t: 0, s});
+}
+function pulseUpdate(dt) {
+  for (let i = pulses.length - 1; i >= 0; i--) {
+    const p = pulses[i]; p.t += dt; const kk = p.t / 1.4;
+    p.g.scale.setScalar(p.s * (.2 + kk * 1.8)); p.g.children[0].material.opacity = 1 - kk; p.g.children[1].material.opacity = .45 * (1 - kk);
+    if (kk >= 1) {scene.remove(p.g); p.g.children.forEach(m => m.material.dispose()); pulses.splice(i, 1);}
+  }
+}
+
+// ---------- communication: a standing ink channel per city with dots flowing to İstanbul ----------
+const chanCurve = (a, b, lift = 1) => {const d = a.distanceTo(b), mid = a.clone().add(b).multiplyScalar(.5); mid.y = (.25 + d * .17) * lift; return new THREE.QuadraticBezierCurve3(a, mid, b);};
+const chans = cities.map((c, ci) => {
+  const curve = chanCurve(cityTop[ci], istTop), pts = curve.getPoints(64);
+  const m = new THREE.LineBasicMaterial({color: INK, transparent: true, opacity: .2, depthWrite: false});
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), m); line.frustumCulled = false; line.renderOrder = 2; scene.add(line);
+  return {curve, pts, m, hot: 0, k: 2 + Math.round(Math.sqrt(c.n) / 3)};
+});
+const NFLOW = chans.reduce((a, c) => a + c.k, 0), flow = makePoints(NFLOW);
+const phase = Float32Array.from({length: NFLOW}, () => Math.random());
+function flowUpdate(dt) {
+  const a = flow.geometry.attributes; let n = 0;
+  chans.forEach(ch => {
+    ch.hot = Math.max(0, ch.hot - dt * .45); ch.m.opacity = .2 + ch.hot * .35;
+    for (let j = 0; j < ch.k; j++, n++) {
+      phase[n] = (phase[n] + dt * (.1 + ch.hot * .3)) % 1; const u = phase[n] * 64, i = Math.floor(u);
+      v3.lerpVectors(ch.pts[i], ch.pts[Math.min(64, i + 1)], u - i);
+      const c = col.copy(INK).lerp(ACC, Math.min(1, ch.hot * 1.5));
+      a.position.setXYZ(n, v3.x, v3.y, v3.z); a.color.setXYZ(n, c.r, c.g, c.b);
+      a.alpha.setX(n, (.45 + ch.hot * .5) * Math.sin(phase[n] * Math.PI)); a.size.setX(n, .02 + ch.hot * .018); a.rim.setX(n, ch.hot > .05 ? 1 : 0);
+    }
+  });
+  a.position.needsUpdate = a.color.needsUpdate = a.alpha.needsUpdate = a.size.needsUpdate = a.rim.needsUpdate = true;
+}
+const MSG_OUT = {color: INK, head: INK, op: .5, size: .024, trail: 5, linger: .5};
+const MSG_IN = {color: WARM, head: WARM, op: .6, size: .026, trail: 6, linger: .6};
+const SALE = {tube: .009, head: ACC, size: .07, trail: 16, linger: 2.2, rim: true};
+
+// ---------- overlay ----------
+function league() {
+  const reg = {}; cities.forEach(c => reg[c.reg] = (reg[c.reg] || 0) + c.won);
+  const top = Object.entries(reg).sort((a, b) => b[1] - a[1]).slice(0, 5), mx = top[0][1] || 1;
+  $('league').innerHTML = top.map(([name, v], i) => `<div class="row"><span>${i + 1}</span><span>${name}</span><b class="mono" style="font-weight:500">${v}</b><div class="b"><i style="width:${v / mx * 100}%"></i></div></div>`).join('');
+}
+league();
+const labels = [...cities.map((c, i) => ({c, i})).sort((a, b) => b.c.n - a.c.n).slice(0, 7).map(({c, i}) => ({name: c.name, ci: i, at: cityTop[i].clone().setY(cityTop[i].y + .03)})), {name: 'İstanbul', ci: -1, at: istTop.clone().setY(.4)}]
+  .map(L => {const el = document.createElement('div'); el.className = 'lab' + (L.ci < 0 ? ' ist' : ''); el.innerHTML = `${L.name}<span class="mono"></span>`; labelsEl.appendChild(el); return {...L, el, span: el.querySelector('span')};});
+function placeLabels() {
+  const placed = [];
+  for (const L of labels) {
+    v3.copy(L.at).project(camera); const x = (v3.x + 1) / 2 * W, y = (1 - v3.y) / 2 * H;
+    L.el.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`;
+    const free = L.ci < 0 || !placed.some(q => Math.abs(q[0] - x) < 95 && Math.abs(q[1] - y) < 22);
+    const show = free && x > 0 && x < W && y > 0 && y < H; if (show) placed.push([x, y]);
+    L.el.style.opacity = show ? 1 : 0;
+    L.span.textContent = L.ci < 0 ? orders : cities[L.ci].won;
+  }
+}
+
+// ---------- simulation ----------
+const jitter = (p, r) => p.clone().add(new THREE.Vector3((Math.random() - .5) * r, 0, (Math.random() - .5) * r));
+setInterval(() => { // agent writes from İstanbul; some founders answer back
+  const ci = pick(), to = jitter(cityTop[ci], .06), d = to.distanceTo(istTop), mid = to.clone().add(istTop).multiplyScalar(.5); mid.y = .2 + d * .12;
+  arcs.add(new THREE.QuadraticBezierCurve3(istTop, mid, to), () => {
+    if (Math.random() < .55) setTimeout(() => arcs.add(new THREE.QuadraticBezierCurve3(to, mid.clone().setY(mid.y * 1.18), istTop), null, .9 + d * .12, MSG_IN), 200 + Math.random() * 500);
+  }, .9 + d * .12, MSG_OUT);
+}, 420);
+(function sale() {
+  const ci = pick(), ch = chans[ci], d = cityTop[ci].distanceTo(istTop); ch.hot = 1;
+  arcs.add(chanCurve(cityTop[ci], istTop, 1.1), () => {
+    orders++; cities[ci].won++; flash[ci] = 1; flash[22] = 1; pulse(ist.clone().setY(HC + .002), .3); $('ord').textContent = orders; league();
+  }, 1.3 + d * .2, SALE);
+  setTimeout(sale, 2000 + Math.random() * 1000);
+})();
+
+// ---------- camera: isometric ortho, auto-fit the cities into the free part of the card ----------
+const controls = new OrbitControls(camera, renderer.domElement);
+Object.assign(controls, {enableDamping: true, dampingFactor: .08, zoomToCursor: true, screenSpacePanning: true, minPolarAngle: .45, maxPolarAngle: 1.2, rotateSpeed: .6, zoomSpeed: .9});
+const PHI = 55 * D, THETA = -30 * D; // 35° tilt
+let HOME, tween = null;
+function fit() {
+  const hh = 1.5, asp = W / H; Object.assign(camera, {left: -hh * asp, right: hh * asp, top: hh, bottom: -hh, zoom: 1});
+  camera.position.setFromSphericalCoords(12, PHI, THETA); camera.lookAt(0, 0, 0); camera.updateProjectionMatrix(); camera.updateMatrixWorld();
+  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+  cityTop.concat([istTop]).forEach(p => {v3.copy(p).project(camera); x0 = Math.min(x0, v3.x); x1 = Math.max(x1, v3.x); y0 = Math.min(y0, v3.y); y1 = Math.max(y1, v3.y);});
+  const nx0 = 310 / W * 2 - 1, nx1 = (W - 90) / W * 2 - 1, ny1 = 1 - 150 / H * 2, ny0 = 1 - (H - 50) / H * 2; // keep clear of title, league, buttons
+  const z = Math.min((nx1 - nx0) / (x1 - x0), (ny1 - ny0) / (y1 - y0));
+  const dx = (nx0 + nx1) / 2 - (x0 + x1) / 2 * z, dy = (ny0 + ny1) / 2 - (y0 + y1) / 2 * z;
+  const off = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0).multiplyScalar(-dx * camera.right / z)
+    .add(new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1).multiplyScalar(-dy * camera.top / z));
+  HOME = {pos: camera.position.clone().add(off), tgt: off.clone(), zoom: z};
+  camera.position.copy(HOME.pos); controls.target.copy(HOME.tgt); camera.zoom = z; camera.updateProjectionMatrix();
+  controls.minZoom = z * .6; controls.maxZoom = z * 7; controls.update();
+}
+const go = (p, t, z, dur = .5) => {tween = {p0: camera.position.clone(), t0: controls.target.clone(), z0: camera.zoom, p1: p, t1: t, z1: THREE.MathUtils.clamp(z, controls.minZoom, controls.maxZoom), t: 0, dur};};
+$('zin').onclick = () => go(camera.position.clone(), controls.target.clone(), camera.zoom * 1.5);
+$('zout').onclick = () => go(camera.position.clone(), controls.target.clone(), camera.zoom / 1.5);
+$('home').onclick = () => go(HOME.pos.clone(), HOME.tgt.clone(), HOME.zoom, 1);
+controls.addEventListener('start', () => tween = null);
+renderer.domElement.addEventListener('pointerdown', () => renderer.domElement.style.cursor = 'grabbing');
+addEventListener('pointerup', () => renderer.domElement.style.cursor = '');
+
+function resize() {W = stage.clientWidth; H = stage.clientHeight; renderer.setSize(W, H, false); fit();}
+addEventListener('resize', resize); resize();
+
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(.05, clock.getDelta());
+  if (tween) {
+    tween.t += dt; const e = ease(Math.min(1, tween.t / tween.dur));
+    camera.position.lerpVectors(tween.p0, tween.p1, e); controls.target.lerpVectors(tween.t0, tween.t1, e); camera.zoom = THREE.MathUtils.lerp(tween.z0, tween.z1, e);
+    camera.lookAt(controls.target); camera.updateProjectionMatrix();
+    if (tween.t >= tween.dur) {tween = null; controls.update();}
+  } else controls.update();
+  const sc = renderer.getPixelRatio() * H * camera.zoom / (camera.top - camera.bottom);
+  ptMats.forEach(m => m.uniforms.uScale.value = sc);
+  flowUpdate(dt); arcs.update(dt); pulseUpdate(dt); flashUpdate(dt);
+  renderer.render(scene, camera); placeLabels();
+});
+</script>
+</body>
+</html>

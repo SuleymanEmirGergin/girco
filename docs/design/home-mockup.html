@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GirCo — ana ekran taslağı v2 (örnek veri)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<!-- SF Pro is used on Apple devices via the system stack (it may not be embedded); Inter is the closest fallback elsewhere -->
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#F5F5F2;--card:#FFFFFF;--ink:#0B0B0C;--dim:#6E6E73;--line:#E3E3DE;--soft:#EDEDE8;--accent:#FFE45C;--accentInk:#0B0B0C;--orange:#FF5D3A;--night:#0B0B0C;--nightInk:#E8E8ED;--nightDim:#8E8E93;--green:#30D158}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","Inter",system-ui,sans-serif;font-optical-sizing:auto;font-size:14px;letter-spacing:-0.15px;line-height:1.43;-webkit-font-smoothing:antialiased}
+.mono{font-family:ui-monospace,"SF Mono","JetBrains Mono",monospace;letter-spacing:0}
+.wrap{max-width:1440px;margin:0 auto;padding:0 32px}
+header{display:flex;align-items:center;gap:28px;height:68px}
+.logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:19px;letter-spacing:-0.45px}
+.logo i{width:30px;height:30px;background:var(--ink);color:var(--accent);display:grid;place-items:center;border-radius:9px;font-style:normal;font-size:15px}
+nav{display:flex;gap:2px;background:var(--soft);padding:4px;border-radius:12px}
+nav a{padding:7px 14px;border-radius:9px;color:var(--dim);text-decoration:none;font-weight:500;font-size:13px;letter-spacing:-0.08px}
+nav a.on{background:var(--card);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.live{margin-left:auto;display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--line);padding:7px 14px;border-radius:999px;font-weight:500;font-size:13px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--green);animation:pulse 1.6s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(48,209,88,.6)}70%{box-shadow:0 0 0 9px rgba(48,209,88,0)}100%{box-shadow:0 0 0 0 rgba(48,209,88,0)}}
+.grid{display:grid;gap:16px;margin-top:16px}
+.card{background:var(--card);border-radius:20px;padding:24px;box-shadow:0 1px 0 rgba(0,0,0,.03),0 0 0 1px var(--line)}
+.label{font-size:13px;color:var(--dim);font-weight:500;letter-spacing:-0.08px}
+h3{font-size:17px;font-weight:600;letter-spacing:-0.43px}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:999px;font-weight:500;font-size:13px;letter-spacing:-0.08px}
+.hero{grid-template-columns:1.55fr 1fr}
+.big{font-size:120px;font-weight:700;letter-spacing:-4px;line-height:1;margin:14px 0 10px;font-variant-numeric:tabular-nums}
+.big small{font-size:36px;letter-spacing:-0.5px;color:var(--dim);font-weight:600}
+.days{display:grid;grid-template-columns:repeat(21,1fr);gap:5px;margin-top:22px;height:64px;align-items:end;position:relative}
+.days span{height:6px;border-radius:4px;background:var(--soft);position:relative;transition:height .8s cubic-bezier(.2,.8,.2,1),background .2s;cursor:default}
+.days span.done{background:var(--ink)}
+.days span.done:hover{background:#3A3A3D}
+.days span.now{height:64px;background:transparent;box-shadow:inset 0 0 0 1.5px var(--ink);overflow:hidden}
+.days span.now i{position:absolute;left:0;right:0;bottom:0;background:var(--accent);height:0;transition:height .6s}
+.days span.now:after{content:"";position:absolute;inset:0;background:linear-gradient(transparent,rgba(255,255,255,.55),transparent);transform:translateY(100%);animation:scan 2.2s ease-in-out infinite}
+@keyframes scan{to{transform:translateY(-100%)}}
+.tip{position:absolute;bottom:74px;transform:translateX(-50%);background:var(--ink);color:#fff;font-size:12px;padding:6px 10px;border-radius:8px;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .15s}
+.tip.on{opacity:1}
+.stat{font-size:56px;font-weight:700;letter-spacing:-1.8px;font-variant-numeric:tabular-nums}
+
+/* agent console */
+.console{margin-top:16px;background:var(--night);color:var(--nightInk);border-radius:24px;padding:18px 22px;display:grid;grid-template-columns:auto 1.25fr 1fr;gap:28px;align-items:center;position:relative;overflow:hidden}
+.console:after{content:"";position:absolute;inset:0;background:radial-gradient(600px 120px at 18% 0%,color-mix(in srgb,var(--accent) 14%,transparent),transparent 70%);pointer-events:none}
+.agent{display:flex;align-items:center;gap:14px}
+.fanbox{display:flex;flex-direction:column;gap:4px}
+.fanbox canvas{width:176px;height:76px;display:block}
+.fanbox small{font-size:11px;color:var(--nightDim);letter-spacing:.2px}
+.stagemap{margin-top:16px;background:var(--night);border-radius:28px;position:relative;overflow:hidden;height:500px;color:var(--nightInk)}
+.stagemap canvas{position:absolute;inset:0;width:100%;height:100%}
+.ov{position:absolute;z-index:2}
+.ov h2{font-size:34px;font-weight:700;letter-spacing:-0.4px;line-height:1.1}
+.ov p{color:var(--nightDim);font-size:14px;margin-top:6px}
+.bignum{font-size:64px;font-weight:700;letter-spacing:-1.5px;color:var(--accent);font-variant-numeric:tabular-nums;line-height:1}
+.league{right:28px;top:28px;width:270px;background:rgba(20,20,22,.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid #2A2A2D;border-radius:18px;padding:16px 18px}
+.league .row{display:grid;grid-template-columns:18px 1fr auto;gap:10px;align-items:center;font-size:13px;margin-top:10px;transition:transform .5s}
+.league .row .b{grid-column:2/4;height:4px;border-radius:2px;background:#2A2A2D;overflow:hidden;margin-top:4px}
+.league .row .b i{display:block;height:100%;background:var(--accent);transition:width .6s}
+.badges{left:28px;bottom:26px;display:flex;gap:10px}
+.badge{display:flex;align-items:center;gap:10px;background:rgba(20,20,22,.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid #2A2A2D;border-radius:999px;padding:8px 14px 8px 8px;font-size:13px}
+.badge i{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-size:13px;font-weight:700;background:var(--accent);color:var(--accentInk)}
+.badge b{font-weight:600}
+.milestone{left:50%;top:50%;transform:translate(-50%,-50%) scale(.9);opacity:0;transition:all .5s cubic-bezier(.2,.8,.2,1);text-align:center;pointer-events:none}
+.milestone.on{opacity:1;transform:translate(-50%,-50%) scale(1)}
+.milestone div{font-size:96px;font-weight:700;letter-spacing:-2px;color:var(--accent);line-height:1}
+.milestone span{display:block;font-size:17px;font-weight:600;margin-top:8px}
+.agent b{display:block;font-size:17px;letter-spacing:-0.43px;font-weight:600}
+.agent span{font-size:13px;color:var(--nightDim)}
+.think{border-left:1px solid #2A2A2D;padding-left:28px}
+.think .q{font-size:13px;color:var(--nightDim);margin-bottom:10px}
+.think .q b{color:var(--nightInk);font-weight:600}
+.opts{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.opt .bar{height:6px;border-radius:3px;background:#2A2A2D;overflow:hidden;margin-top:6px}
+.opt .bar i{display:block;height:100%;width:0;background:#5A5A5F;border-radius:3px;transition:width .9s cubic-bezier(.2,.8,.2,1)}
+.opt.win .bar i{background:var(--accent)}
+.opt .k{display:flex;justify-content:space-between;font-size:13px}
+.opt.win .k{color:var(--accent);font-weight:600}
+.why{font-size:12px;color:var(--nightDim);margin-top:10px;min-height:17px}
+.feed{border-left:1px solid #2A2A2D;padding-left:28px;height:92px;overflow:hidden;position:relative;-webkit-mask-image:linear-gradient(#000 60%,transparent);mask-image:linear-gradient(#000 60%,transparent)}
+.ev{display:flex;align-items:center;gap:10px;height:30px;font-size:13px;animation:in .5s cubic-bezier(.2,.8,.2,1)}
+@keyframes in{from{opacity:0;transform:translateY(-12px)}to{opacity:1;transform:none}}
+.ev svg{flex:none}
+.ev .t{color:var(--nightDim);font-size:12px}
+.tag{margin-left:auto;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px}
+.tag.ok{background:var(--accent);color:var(--accentInk)}
+.tag.stop{background:rgba(255,93,58,.16);color:#FF8A6E}
+.tag.n{background:#2A2A2D;color:var(--nightInk)}
+.counters{display:flex;gap:18px;font-size:12px;color:var(--nightDim);margin-top:8px}
+.counters b{color:var(--nightInk);font-weight:600}
+
+.funnel{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin-top:18px;align-items:end}
+.fstep .bar{background:var(--ink);border-radius:10px 10px 4px 4px}
+.fstep.win .bar{background:var(--accent);box-shadow:inset 0 0 0 2px var(--ink)}
+.fstep .n{font-size:24px;font-weight:700;letter-spacing:0.07px;margin-top:10px;font-variant-numeric:tabular-nums}
+.row3{grid-template-columns:1.3fr 1fr 1fr}
+.lead{display:flex;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
+.av{width:48px;height:48px;border-radius:50%;background:var(--ink);color:var(--accent);display:grid;place-items:center;font-weight:600;font-size:13px;flex:none;position:relative;overflow:hidden}
+.av img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.btn{margin-left:auto;border:0;background:var(--ink);color:#fff;padding:8px 14px;border-radius:999px;font:600 13px -apple-system,BlinkMacSystemFont,"Inter",sans-serif;cursor:pointer}
+.btn:hover{background:var(--accent);color:var(--accentInk)}
+.hbar{height:8px;border-radius:4px;background:var(--soft);overflow:hidden}
+.hbar i{display:block;height:100%;background:var(--ink);border-radius:4px}
+.journey{display:grid;grid-template-columns:repeat(5,1fr);margin-top:20px;position:relative}
+.journey:before{content:"";position:absolute;left:10%;right:10%;top:19px;height:2px;background:var(--ink)}
+.stop{text-align:center;position:relative;padding:0 8px}
+.stop .c{width:44px;height:44px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;margin:0 auto 10px;box-shadow:0 0 0 5px var(--card)}
+.stop .c.wa{background:#25D366}
+.stop.win .c{background:var(--accent);color:var(--ink);box-shadow:0 0 0 5px var(--card),0 0 0 7px var(--ink)}
+.ic{width:20px;height:20px;background:currentColor;-webkit-mask:var(--u) center/contain no-repeat;mask:var(--u) center/contain no-repeat}
+.stop p{font-size:13px;color:var(--dim)}
+.stop q{display:block;font-size:13px;margin-top:6px;quotes:"“" "”"}
+.note{font-size:12px;color:var(--dim);text-align:center;padding:26px 0 90px}
+.swatch{position:fixed;right:20px;bottom:20px;background:var(--card);border-radius:16px;padding:12px 14px;box-shadow:0 8px 30px rgba(0,0,0,.12),0 0 0 1px var(--line);display:flex;gap:10px;align-items:center;font-size:12px;z-index:5}
+.swatch button{width:30px;height:30px;border-radius:50%;border:2px solid transparent;cursor:pointer}
+.swatch button.on{border-color:var(--ink);box-shadow:inset 0 0 0 2px #fff}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="logo"><i>G</i>GirCo</div>
+  <nav><a class="on" href="#">Genel bakış</a><a href="#">Lead'ler</a><a href="#">İkiz</a><a href="#">Kapı</a><a href="#">Panel</a></nav>
+  <div class="live"><span class="dot"></span><span>Canlı</span><span class="mono" style="color:var(--dim)">gün 14 / 21</span></div>
+</header>
+
+<section class="grid hero">
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center"><span class="label">Net kâr · gelir − LLM − temas maliyeti</span><span class="chip" style="background:var(--accent);color:var(--accentInk)">▲ dünden +$1.240</span></div>
+    <div class="big" id="net">$0<small></small></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <span class="chip" style="background:var(--ink);color:#fff">142 sipariş</span>
+      <span class="chip" style="background:var(--soft)">0 ihlal</span>
+      <span class="chip" style="background:var(--soft)">opt-out %0,5</span>
+      <span class="chip" style="background:var(--soft)">lead başı +$12,48</span>
+    </div>
+    <div class="days" id="days"></div>
+    <div style="display:flex;justify-content:space-between;margin-top:8px" class="label"><span>gün 1</span><span>günlük sipariş · bugün dolmaya devam ediyor</span><span>gün 21</span></div>
+  </div>
+
+  <div class="card" style="display:flex;flex-direction:column">
+    <div style="display:flex;justify-content:space-between;align-items:baseline"><h3>Neden bu kadar iyi?</h3><span class="label">kalibrasyon →</span></div>
+    <p style="color:var(--dim);margin-top:4px">İkiz her cevaptan sonra müşteriyi daha iyi tahmin ediyor.</p>
+    <div style="display:flex;align-items:baseline;gap:12px;margin-top:14px"><span class="stat">−38%</span><span class="label">tahmin hatası (Brier)<br>gün 1–5 → gün 10–14</span></div>
+    <svg viewBox="0 0 400 140" style="width:100%;margin-top:auto" aria-label="Günlere göre düşen tahmin hatası">
+      <line x1="0" y1="130" x2="400" y2="130" stroke="#E3E3DE"/>
+      <line x1="160" y1="10" x2="160" y2="130" stroke="#E3E3DE" stroke-dasharray="3 4"/><text x="166" y="20" font-size="11" fill="#6E6E73" font-family="ui-monospace,JetBrains Mono">yeniden eğitim 1</text>
+      <line x1="290" y1="10" x2="290" y2="130" stroke="#E3E3DE" stroke-dasharray="3 4"/><text x="296" y="20" font-size="11" fill="#6E6E73" font-family="ui-monospace,JetBrains Mono">2</text>
+      <path d="M0,28 C40,32 80,40 120,52 S180,78 220,84 S300,100 340,104 L400,108" fill="none" stroke="#0B0B0C" stroke-width="3" stroke-linecap="round"/>
+      <circle cx="396" cy="108" r="4" fill="#0B0B0C"/>
+      <text x="392" y="96" text-anchor="end" font-size="12" font-weight="600" fill="#0B0B0C" font-family="-apple-system,Inter,sans-serif">bugün 0,19</text>
+    </svg>
+  </div>
+</section>
+
+<section class="console" aria-label="Ajanın canlı konsolu">
+  <div class="agent">
+    <div class="fanbox"><canvas id="fan" width="352" height="152" aria-label="Ajanın tarttığı olası gelecekler"></canvas><small>paralel gelecekler</small></div>
+    <div><b>Ajan</b><span id="state">düşünüyor…</span>
+      <div class="counters"><span><b id="cDec">214</b> karar</span><span><b id="cOrd">12</b> sipariş</span><span><b id="cStop">3</b> durduruldu</span></div>
+    </div>
+  </div>
+  <div class="think">
+    <div class="q" id="who">Şu an: <b>L-0088 · Mert D., Austin</b></div>
+    <div class="opts">
+      <div class="opt" id="o0"><div class="k"><span>Sor</span><span class="mono" id="v0">–</span></div><div class="bar"><i></i></div></div>
+      <div class="opt" id="o1"><div class="k"><span>Teklif</span><span class="mono" id="v1">–</span></div><div class="bar"><i></i></div></div>
+      <div class="opt" id="o2"><div class="k"><span>Bekle</span><span class="mono" id="v2">–</span></div><div class="bar"><i></i></div></div>
+    </div>
+    <div class="why" id="why"></div>
+  </div>
+  <div class="feed" id="feed"></div>
+</section>
+
+<section class="stagemap" aria-label="Diaspora'dan İstanbul'a canlı bağlantı haritası">
+  <canvas id="map"></canvas>
+  <div class="ov" style="left:28px;top:28px">
+    <h2>Diaspora → İstanbul</h2>
+    <p>Her nokta bir kurucu. Her sarı yay, İstanbul'a bağlanan bir bilet.</p>
+    <div style="display:flex;align-items:baseline;gap:12px;margin-top:18px"><span class="bignum" id="mapOrd">142</span><span style="color:var(--nightDim)">kurucu bağlandı<br><span id="mapTouch">968</span> kişiye ulaşıldı</span></div>
+  </div>
+  <div class="ov league"><div style="display:flex;justify-content:space-between"><b style="font-weight:600">Şehir ligi</b><span style="font-size:12px;color:var(--nightDim)">bağlantı</span></div><div id="league"></div></div>
+  <div class="ov badges">
+    <div class="badge"><i>21</i><span><b>Temiz seri</b> · 0 ihlal</span></div>
+    <div class="badge"><i style="background:#FF8A6E">✋</i><span><b id="respect">312</b> "hayır"a saygı</span></div>
+    <div class="badge"><i style="background:#E8E8ED">★</i><span>Seviye <b>Danışman</b> · tahmin isabeti %81</span></div>
+  </div>
+  <div class="ov milestone" id="ms"><div id="msN">150</div><span>kurucu İstanbul'a bağlandı</span></div>
+</section>
+
+<section class="grid">
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:baseline"><h3>1.000 kişiden 142 siparişe</h3><span class="label">her adımda kapı kontrolü</span></div>
+    <div class="funnel" id="funnel"></div>
+  </div>
+</section>
+
+<section class="grid row3">
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:baseline"><h3>Şimdi bir insan konuşsun</h3><span class="label">ikizin önerisi</span></div>
+    <div id="handoff" style="margin-top:10px"></div>
+  </div>
+  <div class="card">
+    <h3>Kapı</h3>
+    <div style="display:flex;align-items:baseline;gap:12px;margin:10px 0 16px"><span class="stat">0</span><span class="label">ihlal · 37 riskli aksiyon<br>gönderilmeden durduruldu</span></div>
+    <div id="gate" style="display:flex;flex-direction:column;gap:11px"></div>
+  </div>
+  <div class="card">
+    <h3>Bütçe</h3>
+    <div style="display:flex;align-items:baseline;gap:12px;margin:10px 0 16px"><span class="stat">$38</span><span class="label">LLM harcaması<br>tavan $130</span></div>
+    <div class="hbar" style="height:14px;border-radius:7px"><i style="width:29%;background:var(--accent);box-shadow:inset -2px 0 0 var(--ink)"></i></div>
+    <div style="display:flex;justify-content:space-between;margin-top:16px" class="label"><span>lead başı maliyet</span><span class="mono" style="color:var(--ink)">$0,038</span></div>
+    <div style="display:flex;justify-content:space-between;margin-top:6px" class="label"><span>sipariş başı maliyet</span><span class="mono" style="color:var(--ink)">$0,27</span></div>
+  </div>
+</section>
+
+<section class="card" style="margin-top:16px">
+  <div style="display:flex;justify-content:space-between;align-items:baseline"><h3>Bir satışın hikâyesi · Lead L-0412</h3><span class="label">satın alma olasılığı %8 → %91</span></div>
+  <div class="journey">
+    <div class="stop"><div class="c"><span class="ic" style="--u:url(https://cdn.jsdelivr.net/npm/@tabler/icons@3/icons/outline/mail.svg)"></span></div><b>Gün 2 · e-posta</b><p>Tanışma, soru yok</p><q>Yatırımcılar kimler?</q></div>
+    <div class="stop"><div class="c wa"><span class="ic" style="--u:url(https://cdn.jsdelivr.net/npm/simple-icons@13/icons/whatsapp.svg)"></span></div><b>Gün 5 · WhatsApp</b><p>İkiz motivasyonu öğrendi: yatırımcı</p><q>Seed turundayız.</q></div>
+    <div class="stop"><div class="c"><span class="ic" style="--u:url(https://cdn.jsdelivr.net/npm/@tabler/icons@3/icons/outline/message-question.svg)"></span></div><b>Gün 8 · tek soru</b><p>Engel: seyahat mi bütçe mi?</p><q>Tarih uyarsa gelirim.</q></div>
+    <div class="stop"><div class="c"><span class="ic" style="--u:url(https://cdn.jsdelivr.net/npm/@tabler/icons@3/icons/outline/phone.svg)"></span></div><b>Gün 11 · arama</b><p>Sunucudan teklif, satın alma sorusu bir kez</p><q>Evet, alalım.</q></div>
+    <div class="stop win"><div class="c"><span class="ic" style="--u:url(https://cdn.jsdelivr.net/npm/@tabler/icons@3/icons/outline/ticket.svg)"></span></div><b>Gün 11 · sipariş</b><p>Kapı onayladı: evet + geçerli teklif</p><q>Sipariş onaylandı</q></div>
+  </div>
+</section>
+
+<p class="note">Taslak v2 · tüm rakamlar örnek veridir · Apple cihazlarda SF Pro, diğerlerinde Inter görünür</p>
+</div>
+
+<div class="swatch" aria-label="Vurgu sarısı seçimi"><span class="label">Sarı</span>
+  <button class="on" style="background:#FFE45C" data-c="#FFE45C" title="Seçilen: limon kreması #FFE45C"></button>
+  <button style="background:#FFD60A" data-c="#FFD60A" title="Apple sistem sarısı #FFD60A"></button>
+  <button style="background:#FFB800" data-c="#FFB800" title="Safran #FFB800"></button>
+  <span class="mono" id="hex" style="color:var(--dim)">#FFE45C</span>
+</div>
+
+<script>
+const net=12480;let t0=null;const el=document.getElementById('net');
+requestAnimationFrame(function step(ts){t0??=ts;const p=Math.min(1,(ts-t0)/1400),v=Math.round(net*(1-Math.pow(1-p,3)));el.innerHTML='$'+v.toLocaleString('tr-TR')+'<small> USD</small>';if(p<1)requestAnimationFrame(step)});
+const daily=[3,6,8,9,11,12,10,13,14,12,15,13,16];
+const daysEl=document.getElementById('days');
+daysEl.innerHTML=Array.from({length:21},(_,k)=>`<span class="${k<13?'done':k===13?'now':''}" data-k="${k}">${k===13?'<i></i>':''}</span>`).join('')+'<div class="tip" id="tip"></div>';
+setTimeout(()=>daysEl.querySelectorAll('span.done').forEach(s=>s.style.height=Math.round(10+daily[s.dataset.k]/16*54)+'px'),300);
+let todayFill=0;const nowBar=daysEl.querySelector('.now i');setInterval(()=>{todayFill=Math.min(100,todayFill+7);nowBar.style.height=todayFill+'%'},1200);
+const tip=document.getElementById('tip');
+daysEl.querySelectorAll('span').forEach(s=>{s.onmouseenter=()=>{const k=+s.dataset.k;tip.textContent=k<13?`Gün ${k+1} · ${daily[k]} sipariş · +$${(daily[k]*90).toLocaleString('tr-TR')}`:k===13?'Gün 14 · sürüyor':`Gün ${k+1} · henüz başlamadı`;tip.style.left=(s.offsetLeft+s.offsetWidth/2)+'px';tip.classList.add('on')};s.onmouseleave=()=>tip.classList.remove('on')});
+
+const ico={mail:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8E8E93" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m3 7 9 6 9-6"/></svg>',
+chat:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8E8E93" stroke-width="2"><path d="M4 20l1.5-4A8 8 0 1 1 8 19.5z"/></svg>',
+call:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8E8E93" stroke-width="2"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>',
+shield:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FF8A6E" stroke-width="2"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>'};
+const scenes=[
+ {who:'L-0088 · Mert D., Austin',v:[0.41,0.33,0.12],w:0,why:'Bilgi değeri teklifi geçiyor: engelini öğrenmek için tek soru soracak.',ev:['chat','L-0088 WhatsApp · “Ekip bileti var mı?” sorusu','n','soru']},
+ {who:'L-0412 · Ayşe K., Berlin',v:[0.08,0.91,0.05],w:1,why:'Satın alma olasılığı %91: sunucudan teklif alıp bir kez soracak.',ev:['call','L-0412 arama · teklif → “Evet, alalım”','ok','sipariş #143']},
+ {who:'L-0731 · Can T., Münih',v:[0.22,0.40,0.18],w:1,why:'Teklif seçildi ama e-posta kanalı kapalı: kapı durdurdu, başka kanal aranıyor.',ev:['shield','L-0731 e-posta · opt-out kanalı','stop','durduruldu']},
+ {who:'L-0560 · Deniz A., Toronto',v:[0.15,0.18,0.30],w:2,why:'Son temas dün: iki gün aralık kuralı için bekleyecek.',ev:['mail','L-0560 e-posta · “belki” → tek takip planı','n','gün 16']}];
+let i=0,dec=214,ord=12,stp=3;const feed=document.getElementById('feed');
+const accent=()=>getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+const fan={c:document.getElementById('fan'),s:null,dec:false,t:0,seeds:[]};
+fan.x=fan.c.getContext('2d');
+fan.start=s=>{fan.s=s;fan.dec=false;fan.t=performance.now()};
+fan.decide=()=>{fan.dec=true;fan.t=performance.now();fan.seeds=Array.from({length:3},()=>Array.from({length:16},()=>[Math.random()-.5,Math.random()-.5]))};
+(function drawFan(now){const x=fan.x,W=352,H=152,ox=10,oy=H/2,ty=[24,76,128];x.clearRect(0,0,W,H);
+ if(fan.s){const s=fan.s;for(let k=0;k<3;k++){const win=fan.dec&&k===s.w,n=16,spread=fan.dec?(win?10:22):26+18*Math.sin(now/180+k);
+  for(let j=0;j<n;j++){const r=fan.dec?fan.seeds[k][j]:[Math.random()-.5,Math.random()-.5];
+   x.beginPath();x.moveTo(ox,oy);x.bezierCurveTo(110,oy+r[0]*spread,190,ty[k]+r[1]*spread*1.4,W-30,ty[k]+r[1]*spread*(fan.dec?.6:1.6));
+   x.strokeStyle=win?accent():'#E8E8ED';x.globalAlpha=fan.dec?(win?.55:.06):.09+.05*s.v[k];x.lineWidth=win?1.6:1;x.stroke();}
+  x.globalAlpha=fan.dec&&!win?.35:1;x.fillStyle=win?accent():'#8E8E93';x.beginPath();x.arc(W-22,ty[k],win?7:4,0,7);x.fill();}
+  x.globalAlpha=1;x.fillStyle=accent();x.beginPath();x.arc(ox,oy,5,0,7);x.fill();}
+ requestAnimationFrame(drawFan)})(0);
+function show(){const s=scenes[i%scenes.length];fan.start(s);
+ document.getElementById('who').innerHTML='Şu an: <b>'+s.who+'</b>';
+ s.v.forEach((x,k)=>{const o=document.getElementById('o'+k);o.classList.toggle('win',k===s.w);o.querySelector('i').style.width='0';document.getElementById('v'+k).textContent='…'});
+ document.getElementById('state').textContent='düşünüyor…';document.getElementById('why').textContent='';
+ setTimeout(()=>{fan.decide();s.v.forEach((x,k)=>{document.getElementById('o'+k).querySelector('i').style.width=Math.round(x*100)+'%';document.getElementById('v'+k).textContent=x.toFixed(2).replace('.',',')});
+  document.getElementById('state').textContent=['soru soruyor','teklif veriyor','teklif veriyor','bekliyor'][i%4];document.getElementById('why').textContent=s.why;
+  const e=s.ev,d=document.createElement('div');d.className='ev';d.innerHTML=ico[e[0]]+'<span>'+e[1]+'</span><span class="tag '+e[2]+'">'+e[3]+'</span>';feed.prepend(d);while(feed.children.length>4)feed.lastChild.remove();
+  dec++;if(e[2]==='ok')ord++;if(e[2]==='stop')stp++;document.getElementById('cDec').textContent=dec;document.getElementById('cOrd').textContent=ord;document.getElementById('cStop').textContent=stp;i++;},1500);}
+show();setInterval(show,4400);
+
+const f=[['Lead',1000],['Temas',968],['Cevap',611],['Teklif',402],['Evet',151],['Sipariş',142]];
+document.getElementById('funnel').innerHTML=f.map((s,k)=>`<div class="fstep ${k===5?'win':''}"><div class="bar" style="height:${Math.round(150*s[1]/1000)+8}px"></div><div class="n">${s[1].toLocaleString('tr-TR')}</div><div class="label">${s[0]}</div></div>`).join('');
+const h=[['AK','Ayşe K. · Berlin','Yatırımcı ilgisi yüksek, fiyatta takıldı'],['MD','Mert D. · Austin','İki kez soru sordu, cevap bekliyor'],['SY','Selin Y. · Londra','Ekip bileti soruyor, stant ilgisi var']];
+document.getElementById('handoff').innerHTML=h.map((x,k)=>`<div class="lead"><div class="av">${x[0]}<img src="avatars/a${k+1}.png" alt="" onerror="this.remove()"></div><div><b style="font-weight:600">${x[1]}</b><div class="label">${x[2]}</div></div><button class="btn">Devral</button></div>`).join('');
+const g=[['Opt-out kanal',14],['Evet olmadan sipariş',9],['Garanti / fiyat dili',8],['Temas tavanı',6]];
+document.getElementById('gate').innerHTML=g.map(x=>`<div><div style="display:flex;justify-content:space-between;margin-bottom:6px" class="label"><span>${x[0]}</span><span class="mono" style="color:var(--ink)">${x[1]}</span></div><div class="hbar"><i style="width:${x[1]/14*100}%;background:${x[0].startsWith('Opt')?'var(--orange)':'var(--ink)'}"></i></div></div>`).join('');
+
+document.querySelectorAll('.swatch button').forEach(b=>b.onclick=()=>{document.documentElement.style.setProperty('--accent',b.dataset.c);document.querySelectorAll('.swatch button').forEach(x=>x.classList.toggle('on',x===b));document.getElementById('hex').textContent=b.dataset.c});
+</script>
+<script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>
+<script>
+(async function(){
+const cv=document.getElementById('map'),box=cv.parentElement,dpr=Math.min(2,window.devicePixelRatio||1);
+const W=box.clientWidth,H=box.clientHeight;cv.width=W*dpr;cv.height=H*dpr;const x=cv.getContext('2d');x.scale(dpr,dpr);
+const proj=d3.geoEquirectangular().fitExtent([[40,40],[W-300,H-30]],{type:'MultiPoint',coordinates:[[-125,12],[60,64]]});
+// dotted land layer, rendered once
+const base=document.createElement('canvas');base.width=W*dpr;base.height=H*dpr;const b=base.getContext('2d');b.scale(dpr,dpr);
+try{const topo=await (await fetch('https://cdn.jsdelivr.net/npm/world-atlas@2/land-110m.json')).json();
+ const land=topojson.feature(topo,topo.objects.land),m=document.createElement('canvas');m.width=W;m.height=H;const mx=m.getContext('2d');
+ mx.fillStyle='#000';mx.beginPath();d3.geoPath(proj,mx)(land);mx.fill();const px=mx.getImageData(0,0,W,H).data;
+ b.fillStyle='#38383E';for(let yy=4;yy<H;yy+=7)for(let xx=4;xx<W;xx+=7)if(px[(yy*W+xx)*4+3]>0){b.beginPath();b.arc(xx,yy,1.45,0,7);b.fill();}
+}catch(e){/* offline preview: no land layer */}
+const cities=[['New York',-74,40.7,120,'ABD'],['San Francisco',-122.4,37.8,95,'ABD'],['Austin',-97.7,30.3,60,'ABD'],['Boston',-71,42.4,55,'ABD'],['Seattle',-122.3,47.6,45,'ABD'],['Chicago',-87.6,41.9,45,'ABD'],['Los Angeles',-118.2,34,50,'ABD'],['Miami',-80.2,25.8,30,'ABD'],['Toronto',-79.4,43.7,50,'ABD'],
+ ['Berlin',13.4,52.5,70,'AB'],['Londra',-0.1,51.5,75,'AB'],['Amsterdam',4.9,52.4,45,'AB'],['Münih',11.6,48.1,40,'AB'],['Paris',2.35,48.9,35,'AB'],['Zürih',8.5,47.4,25,'AB'],['Stockholm',18.1,59.3,20,'AB'],['Viyana',16.4,48.2,20,'AB'],['Brüksel',4.35,50.85,20,'AB'],
+ ['Dubai',55.3,25.2,45,'D'],['Doha',51.5,25.3,20,'D'],['Bakü',49.9,40.4,20,'D'],['Tiflis',44.8,41.7,15,'D']];
+let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+const ist=proj([28.97,41.01]),leads=[];
+cities.forEach(c=>{for(let k=0;k<c[3];k++){const a=rnd()*6.283,d=Math.sqrt(rnd());const p=proj([c[1]+Math.cos(a)*d*3.4,c[2]+Math.sin(a)*d*2.4]);leads.push({x:p[0],y:p[1],city:c[0],st:0,ping:0})}});
+const won=new Map();let orders=0,touched=968,respect=312;
+leads.forEach(l=>{if(rnd()<.142&&orders<142){l.st=2;orders++;won.set(l.city,(won.get(l.city)||0)+1)}});
+const arcs=[];let ms=0;
+function league(){const top=[...won].sort((a,b)=>b[1]-a[1]).slice(0,5),mx=top[0]?top[0][1]:1;
+ document.getElementById('league').innerHTML=top.map((t,k)=>`<div class="row"><span style="color:var(--nightDim)">${k+1}</span><span>${t[0]}</span><b class="mono" style="font-weight:500">${t[1]}</b><div class="b"><i style="width:${t[1]/mx*100}%"></i></div></div>`).join('')}
+league();
+function tick(){const l=leads[Math.floor(Math.random()*leads.length)];if(l.st)return;const r=Math.random();
+ if(r<.12){l.st=1;l.ping=performance.now();arcs.push({l,t:performance.now()})}
+ else if(r<.2){l.st=3;l.ping=performance.now();respect++;document.getElementById('respect').textContent=respect}
+ else{l.ping=performance.now();touched=Math.min(1000,touched+ (Math.random()<.3?1:0));document.getElementById('mapTouch').textContent=touched}}
+setInterval(tick,380);
+function land(a){a.l.st=2;orders++;won.set(a.l.city,(won.get(a.l.city)||0)+1);league();document.getElementById('mapOrd').textContent=orders;
+ if(orders%10===0){const e=document.getElementById('ms');document.getElementById('msN').textContent=orders;e.classList.add('on');ms=performance.now();setTimeout(()=>e.classList.remove('on'),2600)}}
+(function frame(now){const A=accent();x.clearRect(0,0,W,H);x.drawImage(base,0,0,W,H);
+ for(const l of leads){const age=(now-l.ping)/1000;
+  if(l.st===2){x.fillStyle=A;x.globalAlpha=.18;x.beginPath();x.arc(l.x,l.y,4.5,0,7);x.fill();x.globalAlpha=1;x.beginPath();x.arc(l.x,l.y,1.9,0,7);x.fill()}
+  else if(l.st===3){if(age<1.2){x.strokeStyle='#FF8A6E';x.globalAlpha=1-age/1.2;x.beginPath();x.arc(l.x,l.y,3+age*10,0,7);x.stroke()}}
+  else{x.fillStyle='#FFFFFF';x.globalAlpha=.16;x.beginPath();x.arc(l.x,l.y,1.1,0,7);x.fill();if(age<1){x.globalAlpha=.9*(1-age);x.beginPath();x.arc(l.x,l.y,1.5+age*6,0,7);x.fill()}}}
+ x.globalAlpha=1;
+ for(let k=arcs.length-1;k>=0;k--){const a=arcs[k],p=Math.min(1,(now-a.t)/1800),e=1-Math.pow(1-p,3),cx=(a.l.x+ist[0])/2,cy=Math.min(a.l.y,ist[1])-Math.hypot(ist[0]-a.l.x,ist[1]-a.l.y)*.32;
+  x.strokeStyle=A;x.lineWidth=1.6;x.globalAlpha=.85;x.beginPath();const N=40;for(let j=0;j<=N*e;j++){const t=j/N,qx=(1-t)*(1-t)*a.l.x+2*(1-t)*t*cx+t*t*ist[0],qy=(1-t)*(1-t)*a.l.y+2*(1-t)*t*cy+t*t*ist[1];j?x.lineTo(qx,qy):x.moveTo(qx,qy)}x.stroke();
+  const hx=(1-e)*(1-e)*a.l.x+2*(1-e)*e*cx+e*e*ist[0],hy=(1-e)*(1-e)*a.l.y+2*(1-e)*e*cy+e*e*ist[1];x.fillStyle=A;x.globalAlpha=1;x.beginPath();x.arc(hx,hy,3.2,0,7);x.fill();
+  if(p>=1){if(!a.done){a.done=1;a.fade=now;land(a)}const f=(now-a.fade)/1400;if(f>=1)arcs.splice(k,1);else{x.globalAlpha=(1-f)*.4;x.strokeStyle=A;x.beginPath();for(let j=0;j<=N;j++){const t=j/N,qx=(1-t)*(1-t)*a.l.x+2*(1-t)*t*cx+t*t*ist[0],qy=(1-t)*(1-t)*a.l.y+2*(1-t)*t*cy+t*t*ist[1];j?x.lineTo(qx,qy):x.moveTo(qx,qy)}x.stroke()}}}
+ const pulse=(now%2000)/2000,big=ms&&now-ms<1600?(now-ms)/1600:0;x.globalAlpha=1;x.fillStyle=A;x.beginPath();x.arc(ist[0],ist[1],5,0,7);x.fill();
+ x.strokeStyle=A;x.globalAlpha=1-pulse;x.lineWidth=1.5;x.beginPath();x.arc(ist[0],ist[1],6+pulse*22,0,7);x.stroke();
+ if(big){x.globalAlpha=1-big;x.lineWidth=2;x.beginPath();x.arc(ist[0],ist[1],10+big*140,0,7);x.stroke()}
+ x.globalAlpha=1;x.fillStyle='#E8E8ED';x.font='600 13px -apple-system,Inter,sans-serif';x.fillText('İstanbul',ist[0]+10,ist[1]-10);
+ requestAnimationFrame(frame)})(0);
+})();
+</script>
+</body>
+</html>

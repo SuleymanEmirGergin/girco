@@ -1,0 +1,14 @@
+# Loaded automatically by `docker compose` locally. Coolify uses docker-compose.yml only.
+services:
+  postgres:
+    ports:
+      - "55433:5432"
+    volumes:
+      # girco_test gets its schema from tests/conftest.py
+      - ./db/init/00-create-test-db.sql:/docker-entrypoint-initdb.d/00-create-test-db.sql:ro
+  web:
+    ports:
+      - "3000:3000"
+  fake:
+    ports:
+      - "8001:8001"

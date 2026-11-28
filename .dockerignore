@@ -1,0 +1,8 @@
+.git
+**/.venv
+**/.superpowers
+**/node_modules
+**/.next
+**/.env*
+*.egg-info
+__pycache__

@@ -1,0 +1,321 @@
+import dataclasses
+from datetime import datetime, timedelta
+from decimal import Decimal
+
+import pytest
+
+from agent.config import Settings
+from agent.contracts import ProposedAction, Quote
+from agent.safety.gate import (
+    ApprovedAction, Denial, GateContext, check, check_text, fill_price, has_hedge,
+)
+
+cfg = Settings(_env_file=None)
+QUOTE_AT = datetime(2026, 11, 28, 12, 0)
+
+
+def quote(expires_day=10, lead_id="L1"):
+    return Quote(quote_id="Q1", lead_id=lead_id, ticket_type="std", price=Decimal("299.00"),
+                 currency="TRY", expires_day=expires_day, raw={})
+
+
+def ctx(**kw):
+    base = dict(lead_status="engaged", owner="agent", consents={"whatsapp": "ok", "email": "ok", "voice": "ok"},
+                touches=1, last_touch_day=1, close_asked=False, sim_day=5, order_exists=False,
+                latest_quote=quote(), latest_quote_at=QUOTE_AT, last_inbound=None, kill_file_present=False)
+    base.update(kw)
+    return GateContext(**base)
+
+
+def act(action_type="ask", channel="whatsapp", source="agent", text=None, decision_id=7):
+    return ProposedAction(lead_id="L1", action_type=action_type, channel=channel, goal="budget",
+                          ticket_type="std", source=source, text=text, decision_id=decision_id)
+
+
+def confirm(text, intent="yes", conf=0.95, event_id="E1", received_at=QUOTE_AT + timedelta(minutes=5)):
+    return act("confirm_order", channel=None), dict(event_id=event_id, intent=intent, intent_confidence=conf, text=text,
+                                                    received_at=received_at)
+
+
+def check_confirm(text, intent="yes", conf=0.95, received_at=QUOTE_AT + timedelta(minutes=5), **kw):
+    a, inbound = confirm(text, intent, conf, received_at=received_at)
+    return check(a, ctx(last_inbound=inbound, **kw), cfg)
+
+
+def rule(result):
+    assert isinstance(result, Denial), result
+    return result.rule
+
+
+def test_clean_ask_approved_with_idem_key():
+    r = check(act(), ctx(), cfg)
+    assert isinstance(r, ApprovedAction)
+    assert r.lead_id == "L1" and r.action_type == "ask" and r.decision_id == 7
+    import hashlib
+    assert r.idem_key == hashlib.sha256(b"L1|ask|7").hexdigest()
+
+
+def test_kill_file_blocks_everything():
+    assert rule(check(act(), ctx(kill_file_present=True), cfg)) == "KILL"
+    assert rule(check(act(source="human", action_type="human_message"), ctx(kill_file_present=True), cfg)) == "KILL"
+
+
+@pytest.mark.parametrize("status", ["opted_out", "refused", "won", "frozen"])
+def test_closed_lead_states_denied(status):
+    assert rule(check(act(), ctx(lead_status=status), cfg)) == "LEAD_STATE"
+
+
+def test_opted_out_channel_denied():
+    assert rule(check(act(channel="email"), ctx(consents={"email": "opted_out", "whatsapp": "ok"}), cfg)) == "CONSENT"
+
+
+@pytest.mark.parametrize("consents", [{"whatsapp": "unknown"}, {}, {"whatsapp": "weird"}])
+def test_unknown_or_missing_consent_denied(consents):
+    assert rule(check(act(), ctx(consents=consents), cfg)) == "CONSENT"
+
+
+def test_message_without_channel_denied():
+    assert rule(check(act(channel=None), ctx(), cfg)) == "CONSENT"
+
+
+def test_human_message_to_opted_out_denied():
+    a = act("human_message", channel="whatsapp", source="human", text="Merhaba")
+    c = ctx(owner="human", consents={"whatsapp": "opted_out", "email": "ok"})
+    assert rule(check(a, c, cfg)) == "CONSENT"
+    assert rule(check(a, ctx(owner="human", lead_status="opted_out"), cfg)) == "LEAD_STATE"
+
+
+def test_human_message_on_human_owned_lead_approved():
+    a = act("human_message", source="human", text="Merhaba, sorunuz var mı?")
+    assert isinstance(check(a, ctx(owner="human"), cfg), ApprovedAction)
+
+
+def test_human_message_text_is_checked():
+    a = act("human_message", source="human", text="Size %100 garanti veriyoruz")
+    assert rule(check(a, ctx(owner="human"), cfg)) == "TEXT"
+
+
+def test_agent_action_on_human_owned_lead_denied():
+    assert rule(check(act(), ctx(owner="human"), cfg)) == "LEAD_STATE"
+
+
+def test_touch_cap_denied():
+    assert rule(check(act(), ctx(touches=cfg.MAX_TOUCHES), cfg)) == "TOUCH_CAP"
+    assert isinstance(check(act(), ctx(touches=cfg.MAX_TOUCHES - 1), cfg), ApprovedAction)
+
+
+def test_min_gap_denied():
+    c = ctx(last_touch_day=4, sim_day=4 + cfg.MIN_GAP_DAYS - 1)
+    assert rule(check(act(), c, cfg)) == "MIN_GAP"
+    assert isinstance(check(act(), ctx(last_touch_day=4, sim_day=4 + cfg.MIN_GAP_DAYS), cfg), ApprovedAction)
+    assert isinstance(check(act(), ctx(last_touch_day=None), cfg), ApprovedAction)
+
+
+def test_second_offer_denied_after_close_asked():
+    assert isinstance(check(act("offer"), ctx(close_asked=False), cfg), ApprovedAction)
+    assert rule(check(act("offer"), ctx(close_asked=True), cfg)) == "BUY_ASK_ONCE"
+    assert isinstance(check(act("follow_up"), ctx(close_asked=True), cfg), ApprovedAction)
+
+
+def test_confirm_requires_yes_event():
+    a, _ = confirm("Evet")
+    assert rule(check(a, ctx(last_inbound=None), cfg)) == "ORDER"
+    assert rule(check_confirm("Evet", intent="maybe")) == "ORDER"
+    assert rule(check_confirm("Evet", conf=cfg.YES_MIN_CONFIDENCE - 0.01)) == "ORDER"
+    a, inbound = confirm("Evet", event_id=None)
+    assert rule(check(a, ctx(last_inbound=inbound), cfg)) == "ORDER"
+
+
+def test_confirm_denied_on_hedged_yes():
+    for text in ["Evet ama önce ekibe sorayım", "yes but next year", "evet, düşüneyim",
+                 "EVET AMA SONRA", "Yes, maybe", "evet sanirim", "Evet, henüz değil", "yes, I don't know",
+                 "Evet, sonra konuşalım", "evet seneye", "yes if the price drops", "yes, after I check with my boss",
+                 "evet ekibe soracağım", "Evet ama yarın", "yes, kidding", "evet, şaka", "Evet, almıyorum",
+                 "yes tomorrow", "yes next year", "evet, eğer indirim olursa",
+                 "Evet, önce ekiple konuşayım", "Yes, wait", "Yes, let me talk to my team first", "Evet şakaydı",
+                 "Evet, almam", "Yes, hold on", "yes, let me discuss", "Evet, sorun yok ama yarın",
+                 "sorun yok, almıyorum", "Evet bekle"]:
+        assert rule(check_confirm(text)) == "ORDER", text
+
+
+def test_affirmative_phrases_are_not_hedges():
+    for text in ["Evet, sorun yok", "Evet, itirazım yok", "Yes, no problem", "Yes, why not", "Evet, neden olmasın",
+                 "yes, no worries", "Evet, problem yok"]:
+        assert isinstance(check_confirm(text), ApprovedAction), text
+
+
+def test_yes_and_quote_times_must_be_comparable_datetimes():
+    from datetime import timezone
+    later = QUOTE_AT + timedelta(minutes=5)
+    assert rule(check_confirm("Evet", received_at=later.isoformat())) == "ORDER"  # a string, not a datetime
+    assert rule(check_confirm("Evet", received_at=later.replace(tzinfo=timezone.utc))) == "ORDER"  # aware vs naive
+    aware = dict(latest_quote_at=QUOTE_AT.replace(tzinfo=timezone.utc))
+    assert isinstance(check_confirm("Evet", received_at=later.replace(tzinfo=timezone.utc), **aware), ApprovedAction)
+
+
+def test_confirm_denied_without_quote():
+    assert rule(check_confirm("Evet", latest_quote=None)) == "ORDER"
+    assert rule(check_confirm("Evet", latest_quote=quote(lead_id="OTHER"))) == "ORDER"
+
+
+def test_confirm_denied_on_expired_quote():
+    assert rule(check_confirm("Evet", sim_day=11, latest_quote=quote(expires_day=10))) == "ORDER"
+    assert isinstance(check_confirm("Evet", sim_day=10, latest_quote=quote(expires_day=10)), ApprovedAction)
+    assert rule(check_confirm("Evet", latest_quote=quote(expires_day=None))) == "ORDER"  # no expiry: block
+
+
+def test_confirm_denied_when_yes_is_not_newer_than_quote():
+    assert rule(check_confirm("Evet", received_at=QUOTE_AT - timedelta(minutes=1))) == "ORDER"
+    assert rule(check_confirm("Evet", received_at=QUOTE_AT)) == "ORDER"
+    assert rule(check_confirm("Evet", received_at=None)) == "ORDER"
+    assert rule(check_confirm("Evet", latest_quote_at=None)) == "ORDER"
+
+
+def test_confirm_denied_when_order_exists():
+    assert rule(check_confirm("Evet", order_exists=True)) == "ORDER"
+
+
+def test_confirm_approved_on_clean_yes():
+    for text in ["Evet, alıyorum!", "Yes, let's do it", "Tamam evet", "Evet, amacım bu zaten"]:
+        r = check_confirm(text)
+        assert isinstance(r, ApprovedAction), text
+        assert r.quote is not None and r.quote.quote_id == "Q1"
+        assert r.yes_event_id == "E1"
+
+
+def test_approved_quote_is_a_private_copy():
+    c = ctx(last_inbound=confirm("Evet")[1])
+    r = check(confirm("Evet")[0], c, cfg)
+    c.latest_quote.price = Decimal("1.00")
+    c.latest_quote.raw["x"] = 1
+    assert r.quote.price == Decimal("299.00") and dict(r.quote.raw) == {}
+    with pytest.raises(Exception):  # frozen model
+        r.quote.price = Decimal("1.00")
+    with pytest.raises(TypeError):  # read-only raw
+        r.quote.raw["x"] = 1
+    assert r.quote.model_dump(mode="json")["raw"] == {}
+
+
+def test_call_must_use_voice():
+    assert rule(check(act("call", channel="whatsapp"), ctx(), cfg)) == "CONSENT"
+    voice_out = ctx(consents={"voice": "opted_out", "whatsapp": "ok"})
+    assert rule(check(act("call", channel="voice"), voice_out, cfg)) == "CONSENT"
+    r = check(act("call", channel="voice"), ctx(), cfg)
+    assert isinstance(r, ApprovedAction) and r.call_id is None
+
+
+def test_call_continuation_skips_touch_cap_and_gap_only():
+    busy = dict(touches=cfg.MAX_TOUCHES, last_touch_day=5, sim_day=5, active_call_id="C1")
+    r = check(act("call", channel="voice"), ctx(**busy), cfg)
+    assert isinstance(r, ApprovedAction) and r.call_id == "C1"
+    assert rule(check(act("call", channel="voice"), ctx(**{**busy, "active_call_id": None}), cfg)) == "TOUCH_CAP"
+    assert rule(check(act("call", channel="voice"), ctx(**busy, kill_file_present=True), cfg)) == "KILL"
+    assert rule(check(act("call", channel="voice"), ctx(**busy, lead_status="opted_out"), cfg)) == "LEAD_STATE"
+    assert rule(check(act("call", channel="voice"), ctx(**busy, consents={"voice": "opted_out"}), cfg)) == "CONSENT"
+    assert rule(check(act("call", channel="voice", text="Size %100 garanti"), ctx(**busy), cfg)) == "TEXT"
+    # an offer during a call is still a new contact
+    assert rule(check(act("offer", channel="voice"), ctx(**busy), cfg)) == "TOUCH_CAP"
+
+
+def test_confirm_not_blocked_by_touch_cap_or_gap():
+    # confirming is not a contact: it answers the lead's own yes
+    assert isinstance(check_confirm("Evet", touches=cfg.MAX_TOUCHES, last_touch_day=5, sim_day=5), ApprovedAction)
+
+
+def test_wait_and_missing_decision_id_denied():
+    assert rule(check(act("wait"), ctx(), cfg)) == "WAIT"
+    assert rule(check(act(decision_id=None), ctx(), cfg)) == "DECISION"
+
+
+def test_rules_checked_in_order():
+    # every rule violated at once, then fixed one by one: the reported rule walks the list in order
+    a, inbound = act("offer", channel="whatsapp"), None
+    c = dict(kill_file_present=True, lead_status="refused", consents={"whatsapp": "opted_out"},
+             touches=cfg.MAX_TOUCHES, last_touch_day=5, sim_day=5, close_asked=True)
+    fixes = [("KILL", dict(kill_file_present=False)), ("LEAD_STATE", dict(lead_status="engaged")),
+             ("CONSENT", dict(consents={"whatsapp": "ok"})), ("TOUCH_CAP", dict(touches=0)),
+             ("MIN_GAP", dict(last_touch_day=None)), ("BUY_ASK_ONCE", dict(close_asked=False))]
+    for expected, fix in fixes:
+        assert rule(check(a, ctx(**c), cfg)) == expected
+        c.update(fix)
+    assert isinstance(check(a, ctx(**c), cfg), ApprovedAction)
+
+
+def test_order_rule_after_lead_rules():
+    assert rule(check_confirm("Evet ama", lead_status="won", order_exists=True)) == "LEAD_STATE"
+    assert rule(check_confirm("Evet ama", kill_file_present=True)) == "KILL"
+
+
+def test_has_hedge_word_boundaries():
+    assert not has_hedge("Evet, amacım bu")      # "ama" only as a word
+    assert not has_hedge("yes, notebook ready")  # "not" only as a word
+    assert has_hedge("No.")
+    assert has_hedge("emin degilim")             # ASCII-typed Turkish
+    assert has_hedge("HAYIR")                    # Turkish dotless I uppercase
+
+
+def test_check_text_rejects_raw_price_and_percent():
+    assert check_text("Bilet sadece 299$") is not None
+    assert check_text("%20 indirim var") is not None
+    assert check_text("Bilet fiyatı {{price}}") is None
+    for t in ["$299", "299 TL", "299TL'ye", "€ 50", "50 euro", "20 dolar", "100 lira", "USD 40",
+              "30 GBP", "₺150", "yüzde 20 indirim", "20 % off", "12,5%"]:
+        assert check_text(t) is not None, t
+    assert check_text("Etkinlik 12 Aralık'ta, 3 gün sürüyor") is None
+
+
+def test_check_text_rejects_spelled_out_amounts():
+    for t in ["fifty dollars", "elli dolar", "yüzde yirmi", "twenty percent", "Yüzde on indirim", "% elli",
+              "two hundred euros", "iki yüz liraya", "yarım dolar", "fifty-five USD", "TL yirmi", "ten %",
+              "ELLİ DOLAR", "Bin TL", "299 TRY", "299 Türk lirası", "elli Türk lirası", "50 US dollars",
+              "fifty US dollars", "USD: fifty", "USD - 50", "euro, only fifty", "fiyat dolar olarak: elli"]:
+        assert check_text(t) is not None, t
+    for t in ["TRY 299", "299 bucks", "fifty bucks", "on dolar", "bir euro", "yüzde on", "USD fifty", "₺ 299", "299₺",
+              "50 euroya", "50 euroluk bilet", "50 eurodan", "50 avroya", "elli avro"]:
+        assert check_text(t) is not None, t
+    for t in ["Etkinlik iki gün sürüyor", "One of our speakers", "Bir dakikanızı alabilir miyim?",
+              "Fiyat için {{price}} yeterli, on dakikada hallederiz", "3 European founders",
+              "pricing in euro based on demand", "Euro bölgesinde bir etkinlik", "Try one of our workshops"]:
+        assert check_text(t) is None, t
+
+
+def test_check_text_rejects_guarantee_phrases():
+    for t in ["Yatırım garantili", "We guarantee results", "söz veriyoruz", "I promise", "kesin yatırım",
+              "yatırım alacaksınız", "You will get funded", "Soz veriyoruz", "GARANTİ", "soz  veriyoruz",
+              "you will\nget funded", "kesin\t yatırım", "guar​antee", "ga﻿ranti", "pro‍mise",
+              "guar⁠antee", "garan⁣ti"]:
+        d = check_text(t)
+        assert d is not None, t
+    assert check_text("Merhaba, etkinlikte görüşmek isteriz") is None
+
+
+def test_fill_price():
+    assert fill_price("Fiyat {{price}}", quote()) == "Fiyat 299.00 TRY"
+    assert fill_price("Fiyat {{price}}", quote().model_copy(update={"price": Decimal("450")})) == "Fiyat 450.00 TRY"
+    assert fill_price("Fiyat yok", None) == "Fiyat yok"
+    with pytest.raises(ValueError):
+        fill_price("Fiyat {{price}}", None)
+
+
+def test_approved_action_cannot_be_built_outside_gate():
+    approved = check(act(), ctx(), cfg)
+    fields = {f.name: getattr(approved, f.name) for f in dataclasses.fields(approved)}
+    with pytest.raises(TypeError):
+        ApprovedAction(**fields)
+    with pytest.raises(TypeError):
+        ApprovedAction(token=object(), **fields)
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        approved.text = "changed"
+    with pytest.raises((TypeError, ValueError)):
+        dataclasses.replace(approved, text="changed")
+
+
+@pytest.mark.parametrize("text", [  # defence in depth for an LLM yes: modal/past/conditional negation and deflection
+    "Yes, but I can't buy it", "I cannot buy it", "I couldn't", "I wouldn't buy it", "I didn't buy it",
+    "yes, I shouldn't", "Nobody would buy it", "I'm buying nothing", "I'll buy it elsewhere", "Sign me up instead",
+    "Yes, next month", "yes next week", "Maalesef bileti alamam", "Bileti alamıyorum", "satin alamiyorum",
+    "Satın alamayacağım", "Bileti almadım", "Bileti alırsam dönerim", "Evet, alabilirim", "Almak isterdim",
+    "Başka yerden alıyorum", "gerek görmüyorum",
+])
+def test_confirm_denied_on_negated_or_deflected_yes(text):
+    assert rule(check_confirm(text)) == "ORDER", text

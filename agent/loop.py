@@ -1,0 +1,723 @@
+"""The tick loop: poll -> intents -> outbox retries -> human commands -> policy -> gate -> outbox -> refit ->
+priority -> panel.
+
+Fail closed: nothing is sent in a tick before its events (opt-outs first) are applied. If polling or event
+processing fails, no send happens that tick (no outbox retries, no human messages, no new actions), and a lead
+whose answer could not be applied gets no action that tick. Every per-lead step is isolated: a failure is an
+incident and never stops the tick. LLM outages degrade to templates and keyword signals; sandbox retryable errors
+leave the decision pending in the outbox, re-sent with the stored body after the next tick's events.
+"""
+import asyncio
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+from psycopg.types.json import Jsonb
+
+from agent import db
+from agent.config import Settings
+from agent.contracts import (
+    Event, ProposedAction, SandboxForbidden, SandboxPort, SandboxRetryable,
+    SandboxUnprocessable, Signal,
+)
+from agent.executor import call_result, dispatch, record_pending
+from agent.llm.brief import handoff_brief
+from agent.llm.call import CallStep, call_step
+from agent.llm.extract import extract_signal
+from agent.llm.lint import lint_text
+from agent.llm.provider import LLM
+from agent.llm.templates import fallback_message
+from agent.llm.write import _fb, pick_lang, write_message
+from agent.panel import answer_panel, why_rows
+from agent.safety import gatelog
+from agent.safety.gate import PRICE_PLACEHOLDER, ApprovedAction, Denial, check, check_text, fill_price, idem_key
+from agent.twin.beliefs import ATTRS, Belief, from_json, prior_for, silence_update, update
+from agent.twin.policy import CLOSED_STATUSES, Decision, PolicyConfig, channel_key, choose
+from agent.twin.priority import top_leads
+from agent.twin.response_model import MIN_REFIT, OfferFeatures, ResponseModel, brier, event_offer_features, features
+
+ROOT = Path(__file__).resolve().parent.parent
+MAX_CALL_TURNS = 8
+QUOTE_BACKOFF_S = (0.5, 1.0)  # seconds between same-key quote retries; short because a lead job waits on it
+TOP_BRIEFS = 3
+IDLE_S = 30.0
+# question/other answers are replies that neither accept nor reject: scored as "maybe"
+OUTCOME = {"yes": "yes", "maybe": "maybe", "no": "no", "opt_out": "opt_out", "question": "maybe", "other": "maybe"}
+FIRST = {"opt_out": 0, "no": 1}  # safety-relevant intents are applied before anything else in the batch
+TEXT_CHANNELS = ("whatsapp", "email")
+FAILED = object()  # _step's result when the step raised
+
+
+@dataclass
+class Ctx:
+    settings: Settings
+    pool: object
+    port: SandboxPort
+    llm: LLM
+    model: ResponseModel
+    cfg: PolicyConfig
+    offer: OfferFeatures
+    policies: dict
+    sim_day: int
+
+
+@dataclass
+class TickStats:
+    events: int = 0
+    actions: int = 0
+    denied: int = 0
+    orders: int = 0
+    skipped: bool = False
+
+
+def kill_path(settings: Settings) -> Path:
+    p = Path(settings.KILL_FILE)
+    return p if p.is_absolute() else ROOT / p
+
+
+def _list_price_mean(policies: dict) -> float:
+    prices = [float(t["list_price"]) for t in policies.get("ticket_types") or [] if t.get("list_price")]
+    return sum(prices) / len(prices) if prices else 1.0
+
+
+def _ticket_type(policies: dict) -> str:
+    # shortcut: always the first (cheapest listed) ticket type; pick by price_sens once VIP data exists
+    types = policies.get("ticket_types") or [{"ticket_type": "general"}]
+    return types[0]["ticket_type"]
+
+
+async def _paused(ctx: Ctx, conn) -> bool:
+    v = await db.kv_get(conn, "paused")  # the web writes a bare jsonb boolean; {"paused": true} is accepted too
+    return kill_path(ctx.settings).exists() or v is True or (isinstance(v, dict) and v.get("paused") is True)
+
+
+async def boot(settings: Settings, pool, port: SandboxPort, llm: LLM) -> Ctx:
+    """Nothing here sends: outbox retries happen in the first tick, after its events and pause checks."""
+    async with pool.connection() as conn:
+        bad = []
+        dup = await (await conn.execute(
+            "select lead_id from orders group by lead_id having count(*) > 1")).fetchall()
+        if dup:
+            bad.append(f"leads with more than one order: {[r[0] for r in dup]}")
+        if not await gatelog.verify(conn):
+            bad.append("gate_log hash chain does not verify")
+        if bad:
+            await db.kv_set(conn, "paused", True)
+            await db.incident(conn, None, "invariant_violation", {"problems": bad})
+        await conn.execute("update panel_queries set status = 'new' where status = 'running'")  # crashed mid-answer
+        policies = None
+        for _ in range(5):
+            try:
+                policies = await port.get_policies()
+                break
+            except Exception as e:
+                await db.incident(conn, None, "policies_failed", {"error": repr(e)[:500]})
+                await asyncio.sleep(1)
+        if policies is None:  # keep running on the last known policies
+            row = await (await conn.execute("select body from policies order by id desc limit 1")).fetchone()
+            policies = row[0] if row else {}
+        else:
+            await conn.execute("insert into policies (body) values (%s)", (Jsonb(policies),))
+        m = await db.kv_get(conn, "response_model")
+        cfg = PolicyConfig(margin=_list_price_mean(policies), c_opt=settings.C_OPT, c_touch=settings.C_TOUCH,
+                           max_touches=settings.MAX_TOUCHES, min_gap_days=settings.MIN_GAP_DAYS,
+                           sim_days=settings.SIM_DAYS)
+        return Ctx(settings, pool, port, llm, ResponseModel.from_json(m) if m else ResponseModel.default(), cfg,
+                   event_offer_features(policies), policies, int(await db.kv_get(conn, "sim_day", 0)))
+
+
+async def run_forever(settings: Settings) -> None:
+    """Tick until the simulation's last day, then idle (still answering panel queries) instead of exiting,
+    so a `restart: unless-stopped` container neither crash-loops nor re-fetches policies forever."""
+    from agent.sandbox.client import HttpSandbox
+
+    pool = await db.pool(settings)
+    port = HttpSandbox(settings.SANDBOX_BASE_URL, settings.SANDBOX_API_KEY, settings.CONCURRENCY)
+    llm = LLM(settings, pool.connection)  # one instance per process: the cost cap's in-memory counter lives here
+    try:
+        ctx = await boot(settings, pool, port, llm)
+        while True:
+            try:
+                if ctx.sim_day >= settings.SIM_DAYS:
+                    async with pool.connection() as conn:
+                        await _step(conn, "panel_failed", _panel(ctx, conn))
+                    await asyncio.sleep(IDLE_S)
+                    continue
+                stats = await tick(ctx)
+                print(f"day {ctx.sim_day}: {stats}", flush=True)
+                await asyncio.sleep(max(1.0, settings.TICK_INTERVAL_S) if stats.skipped else settings.TICK_INTERVAL_S)
+            except Exception as e:  # e.g. the database is briefly unreachable: back off, never exit
+                print(f"tick failed: {e!r}", flush=True)
+                await asyncio.sleep(5)
+    finally:
+        await port.aclose()
+        await pool.close()
+
+
+async def _step(conn, kind: str, coro):
+    """Run one tick step; a failure is an incident (and FAILED), never the end of the tick."""
+    try:
+        return await coro
+    except Exception as e:
+        await db.incident(conn, None, kind, {"error": repr(e)[:1000]})
+        return FAILED
+
+
+async def tick(ctx: Ctx) -> TickStats:
+    st = TickStats()
+    async with ctx.pool.connection() as conn:
+        if await _paused(ctx, conn):
+            st.skipped = True
+            return st
+        polled = await _step(conn, "poll_failed", _poll(ctx, conn, st))
+        await _step(conn, "leads_failed", _refresh_leads(ctx, conn))
+        got = await _step(conn, "events_failed", _process_events(ctx, conn))
+        if polled is not FAILED and got is not FAILED:  # fail closed: never send on unapplied opt-outs
+            yes_leads, blocked = got
+            await _step(conn, "resume_failed", _resume(ctx, conn, blocked))
+            again = await _step(conn, "events_failed", _process_events(ctx, conn))  # replies resumed calls got
+            if again is not FAILED:
+                blocked |= again[1]
+                await _step(conn, "commands_failed", _human_commands(ctx, conn, st, blocked))
+                await _step(conn, "act_failed", _act(ctx, conn, yes_leads, blocked, st))
+        await _step(conn, "silence_failed", _mark_silence(ctx, conn))
+        await _step(conn, "refit_failed", _refit(ctx, conn))
+        await _step(conn, "priority_failed", _priority(ctx, conn))
+        await _step(conn, "panel_failed", _panel(ctx, conn))
+    return st
+
+
+# 1. events ---------------------------------------------------------------------------------------------------------
+
+async def _poll(ctx: Ctx, conn, st: TickStats) -> None:
+    events, cursor = await ctx.port.poll_events(await db.kv_get(conn, "cursor"))
+    st.events = len(await db.insert_events(conn, events))
+    await db.kv_set(conn, "cursor", cursor)  # after the insert: a crash in between only re-polls duplicates
+    ctx.sim_day = max([ctx.sim_day, *(e.sim_day for e in events)])
+    await db.kv_set(conn, "sim_day", ctx.sim_day)
+
+
+async def _refresh_leads(ctx: Ctx, conn) -> None:
+    unlocked = await (await conn.execute(
+        "select event_id from events where type = 'lead_unlocked' and processed_at is null")).fetchall()
+    known = (await (await conn.execute("select count(*) from leads")).fetchone())[0]
+    if unlocked or not known:
+        await db.upsert_leads(conn, await ctx.port.list_leads())  # on failure the events stay unprocessed: retried
+        await conn.execute("update events set processed_at = now() where event_id = any(%s)", ([r[0] for r in unlocked],))
+
+
+async def _belief(conn, lead_id: str) -> Belief:
+    row = await (await conn.execute(
+        "select (select beliefs from twin_snapshots t where t.lead_id = l.lead_id order by t.id desc limit 1),"
+        " l.persona, l.region from leads l where l.lead_id = %s", (lead_id,))).fetchone()
+    if row is None:
+        raise ValueError(f"unknown lead {lead_id}")
+    return from_json(row[0]) if row[0] else prior_for(row[1], row[2])
+
+
+def _best_channel(b: Belief, consents: dict, among=ATTRS["channel"]) -> str | None:
+    ok = [c for c in among if consents.get(c) == "ok"]
+    return max(ok, key=lambda c: channel_key(b, c)) if ok else None
+
+
+async def _consents(conn, lead_id: str) -> dict:
+    return dict(await (await conn.execute("select channel, state from consents where lead_id = %s", (lead_id,))).fetchall())
+
+
+async def _p_yes(ctx: Ctx, conn, lead_id: str, b: Belief) -> float:
+    chan = _best_channel(b, await _consents(conn, lead_id)) or ATTRS["channel"][int(np.argmax(b["channel"]))]
+    touches = (await (await conn.execute("select touches from leads where lead_id = %s", (lead_id,))).fetchone())
+    return ctx.model.predict(b, "offer", chan, ctx.offer, touches[0] if touches else 0)["yes"]
+
+
+async def _lang(ctx: Ctx, conn, lead_id: str) -> str:
+    row = await (await conn.execute("select persona->>'lang' from leads where lead_id = %s", (lead_id,))).fetchone()
+    return (row and row[0]) or ctx.settings.DEFAULT_LANG
+
+
+async def _learn(ctx: Ctx, conn, lead_id: str, sig: Signal, cause: str) -> None:
+    """Score the open prediction and move the twin after one inbound answer."""
+    await db.score_prediction(conn, lead_id, OUTCOME[sig.intent])
+    b = update(await _belief(conn, lead_id), sig)
+    await db.save_snapshot(conn, lead_id, ctx.sim_day, b, await _p_yes(ctx, conn, lead_id, b), cause)
+
+
+def _call_event(message_id: int, lead_id: str, text: str, sim_day: int) -> Event:
+    """A spoken reply the executor stored with its call turn, as an inbound event for the intent pipeline."""
+    return Event(event_id=f"msg:{message_id}", lead_id=lead_id, type="reply", channel="voice", text=text,
+                 sim_day=sim_day, payload={db.CALL_MESSAGE_KEY: message_id})
+
+
+async def _process_events(ctx: Ctx, conn) -> tuple[set[str], set[str]]:
+    """Apply every unprocessed answer: sandbox events and call replies stored by the outbox (marked processed
+    via messages.event_id). Returns (leads whose latest event answer is yes, leads whose answer failed to apply)."""
+    await conn.execute("update events set processed_at = now() where processed_at is null"
+                       " and type not in ('reply', 'opt_out', 'lead_unlocked')")
+    rows = await (await conn.execute(
+        "select event_id, lead_id, type, channel, text, sim_day, payload from events where processed_at is null"
+        " and type in ('reply', 'opt_out') and lead_id is not null order by created_at, event_id")).fetchall()
+    evs = [Event(event_id=r[0], lead_id=r[1], type=r[2], channel=r[3], text=r[4], sim_day=r[5], payload=r[6])
+           for r in rows]
+    calls = await (await conn.execute(
+        "select id, lead_id, text from messages where direction = 'in' and decision_id is not null"
+        " and event_id is null and text is not null order by id")).fetchall()
+    evs += [_call_event(mid, lid, text, ctx.sim_day) for mid, lid, text in calls]
+    sem = asyncio.Semaphore(ctx.settings.CONCURRENCY)
+    langs = dict(await (await conn.execute(
+        "select lead_id, persona->>'lang' from leads where lead_id = any(%s)", ([e.lead_id for e in evs],))).fetchall())
+
+    async def signal(e: Event) -> Signal:
+        if e.type == "opt_out":
+            return Signal(intent="opt_out", intent_confidence=1.0, attrs=[])
+        async with sem:
+            return await extract_signal(ctx.llm, e.text or "", e.channel or "email",
+                                        langs.get(e.lead_id) or ctx.settings.DEFAULT_LANG)
+
+    sigs = await asyncio.gather(*(signal(e) for e in evs))
+    blocked: set[str] = set()
+    for e, s in sorted(zip(evs, sigs), key=lambda p: FIRST.get(p[1].intent, 2)):  # stable: same-rank keep order
+        try:
+            await db.apply_intent(conn, e.lead_id, e, s)
+        except Exception as ex:  # consent state unknown for this lead: no action for it this tick
+            blocked.add(e.lead_id)
+            await db.incident(conn, e.lead_id, "event_failed", {"event_id": e.event_id, "error": repr(ex)[:1000]})
+            continue
+        try:
+            await _learn(ctx, conn, e.lead_id, s, e.event_id)
+        except Exception as ex:
+            await db.incident(conn, e.lead_id, "learn_failed", {"event_id": e.event_id, "error": repr(ex)[:1000]})
+    last: dict[str, str] = {}
+    for e, s in zip(evs, sigs):  # chronological; call replies confirm only inside their own priced call
+        if db.CALL_MESSAGE_KEY not in e.payload:
+            last[e.lead_id] = s.intent
+    return {lid for lid, intent in last.items() if intent == "yes"}, blocked
+
+
+async def _mark_silence(ctx: Ctx, conn) -> None:
+    """A contact unanswered for MIN_GAP_DAYS is scored as silence and cools the twin's channel and readiness."""
+    rows = await (await conn.execute(
+        "select id, lead_id, coalesce(channel, 'voice'), predicted from decisions where status = 'done'"
+        " and actual is null and predicted <> '{}' and sim_day <= %s order by id",
+        (ctx.sim_day - ctx.settings.MIN_GAP_DAYS,))).fetchall()
+    for did, lead_id, channel, predicted in rows:
+        await conn.execute("update decisions set actual = 'silence', brier = %s, updated_at = now() where id = %s",
+                           (brier(predicted, "silence"), did))
+        b = silence_update(await _belief(conn, lead_id), channel)
+        await db.save_snapshot(conn, lead_id, ctx.sim_day, b, await _p_yes(ctx, conn, lead_id, b), None)
+
+
+# gate + outbox -----------------------------------------------------------------------------------------------------
+
+async def _resume(ctx: Ctx, conn, blocked: set[str]) -> None:
+    """The executor's resume_pending at the current day, minus blocked leads; after a lead's call turn is sent,
+    its other rows wait for the next tick, when the turn's reply (maybe a STOP) has been applied."""
+    rows = await (await conn.execute(
+        "select id, lead_id, action_type from decisions where status = 'pending'"
+        " and coalesce(next_attempt_at, now()) <= now() order by id")).fetchall()
+    heard = set()  # leads whose call turn just went out: its reply may be a STOP not yet applied
+    for did, lead_id, action_type in rows:
+        if lead_id in blocked or lead_id in heard:
+            continue  # stays pending: the next tick re-checks it after the reply is applied
+        if await dispatch(conn, ctx.port, did, ctx.sim_day) == "done" and action_type == "call":
+            heard.add(lead_id)
+
+
+async def _gate(ctx: Ctx, conn, a: ProposedAction, **override) -> ApprovedAction | None:
+    gctx = await db.gate_context(conn, a.lead_id, ctx.sim_day, kill_path(ctx.settings).exists())
+    verdict = check(a, gctx.model_copy(update=override), ctx.settings)
+    if isinstance(verdict, Denial):
+        async with conn.transaction():
+            await conn.execute("update decisions set status = 'denied', deny_reason = %s, updated_at = now()"
+                               " where id = %s and status is null", (f"{verdict.rule}: {verdict.reason}"[:500],
+                                                                      a.decision_id))
+            await gatelog.append(conn, a.decision_id, a.lead_id, "denied", verdict.rule, verdict.reason)
+        return None
+    return verdict
+
+
+async def _send(ctx: Ctx, conn, a: ApprovedAction, request: dict, crm: bool = True) -> str:
+    await record_pending(conn, a, request)
+    status = await dispatch(conn, ctx.port, a.decision_id, ctx.sim_day)
+    if status == "done" and crm:
+        await _crm(ctx, conn, a)
+    return status
+
+
+async def _crm(ctx: Ctx, conn, a: ApprovedAction) -> None:
+    status = (await (await conn.execute("select status from leads where lead_id = %s", (a.lead_id,))).fetchone())[0]
+    note = f"day {ctx.sim_day}: {a.action_type} {a.goal}"
+    try:
+        await ctx.port.upsert_crm(a.lead_id, status, note, a.quote.quote_id if a.quote else None, f"{a.idem_key}|crm")
+        synced = True
+    except Exception as e:
+        # shortcut: a failed CRM sync is not retried (the note stays unsynced); move it into the outbox if it matters
+        await db.incident(conn, a.lead_id, "crm_sync_failed", {"decision_id": a.decision_id, "error": repr(e)[:500]})
+        synced = False
+    await conn.execute("insert into crm_notes (lead_id, kind, body, synced_at) values (%s, 'auto', %s,"
+                       " case when %s then now() end)", (a.lead_id, note, synced))
+
+
+async def _new_quote(ctx: Ctx, conn, lead_id: str, decision_id: int):
+    """An offer is gated with its quote: ask the sandbox first and store it as the lead's newest quote.
+    None if refused: 403/422 freeze the lead like the executor does. A retryable error (e.g. a 500 after the write
+    was applied) is retried with the SAME key, so the sandbox replays the stored quote instead of making a second
+    one; it happens before the gate, outside the outbox, so the backoff is short and in-line. Then dead."""
+    key = idem_key(lead_id, "quote", decision_id)
+    try:
+        for wait in (*QUOTE_BACKOFF_S, None):
+            try:
+                q = await ctx.port.create_quote(lead_id, _ticket_type(ctx.policies), key)
+                break
+            except SandboxRetryable:
+                if wait is None:
+                    raise
+                await asyncio.sleep(wait)
+    except (SandboxForbidden, SandboxUnprocessable) as e:
+        await db.freeze_lead(conn, lead_id, decision_id, f"SANDBOX_{e.status}", str(e),
+                             {"status": e.status, "body": e.body[:2000]})
+        return None
+    except Exception as e:  # retries used up, or fatal: the next decision asks again with its own key
+        await conn.execute("update decisions set status = 'dead', deny_reason = %s, updated_at = now()"
+                           " where id = %s and status is null", (f"quote failed: {e!r}"[:500], decision_id))
+        await db.incident(conn, lead_id, "quote_failed", {"decision_id": decision_id, "error": repr(e)[:1000]})
+        return None
+    await conn.execute(
+        "insert into quotes (quote_id, lead_id, ticket_type, price, currency, expires_day, raw, decision_id)"
+        " values (%s, %s, %s, %s, %s, %s, %s, %s) on conflict (quote_id) do nothing",
+        (q.quote_id, q.lead_id, q.ticket_type, q.price, q.currency, q.expires_day, Jsonb(q.raw), decision_id))
+    return q
+
+
+async def _lead_ctx(ctx: Ctx, conn, lead_id: str) -> dict:
+    b = await _belief(conn, lead_id)
+    region, last = (await (await conn.execute(
+        "select region, (select text from messages m where m.lead_id = l.lead_id and m.direction = 'in'"
+        " order by m.id desc limit 1) from leads l where lead_id = %s", (lead_id,))).fetchone())
+    top = {a: ATTRS[a][int(np.argmax(b[a]))] for a in ("motivation", "obstacle", "price_sens", "readiness")}
+    return {"lead_id": lead_id, "region": region, "last_message": last or "", **top}
+
+
+async def _text(ctx: Ctx, lead_ctx: dict, goal: str, action_type: str, channel: str, lang: str) -> str:
+    """write -> check_text -> lint, one rewrite, then the approved template (which is never linted)."""
+    fb = _fb(goal, action_type, channel, pick_lang(lead_ctx, lang))
+    for _ in range(2):
+        text = await write_message(ctx.llm, goal, action_type, lead_ctx, channel, lang)
+        if text == fb:
+            return fb
+        if check_text(text) is None and (await lint_text(ctx.llm, text, ctx.policies))[0]:
+            return text
+    return fb
+
+
+async def _message(ctx: Ctx, conn, lead_id: str, d: Decision) -> str:
+    ticket = _ticket_type(ctx.policies) if d.action_type == "offer" else None
+    did = await db.new_decision(conn, lead_id, ctx.sim_day, d, ticket_type=ticket)
+    if d.action_type == "offer" and await _new_quote(ctx, conn, lead_id, did) is None:
+        return "denied"
+    a = await _gate(ctx, conn, ProposedAction(lead_id=lead_id, action_type=d.action_type, channel=d.channel,
+                                              goal=d.goal, ticket_type=ticket, source="agent", text=None,
+                                              decision_id=did))
+    if a is None:
+        return "denied"
+    text = await _text(ctx, await _lead_ctx(ctx, conn, lead_id), d.goal, d.action_type, d.channel,
+                       await _lang(ctx, conn, lead_id))
+    req = {"lead_id": lead_id, "channel": a.channel, "text": fill_price(text, a.quote)}
+    if d.action_type == "offer" and a.quote:
+        req["quote"] = a.quote.model_dump(mode="json")
+    return await _send(ctx, conn, a, req)
+
+
+async def _confirm(ctx: Ctx, conn, lead_id: str, **override) -> str:
+    d = Decision(action_type="confirm_order", channel=None, goal="yes", values={}, predicted={})
+    did = await db.new_decision(conn, lead_id, ctx.sim_day, d)
+    a = await _gate(ctx, conn, ProposedAction(lead_id=lead_id, action_type="confirm_order", channel=None, goal="yes",
+                                              ticket_type=None, source="agent", text=None, decision_id=did), **override)
+    if a is None:
+        return "denied"
+    return await _send(ctx, conn, a, {"lead_id": lead_id, "quote_id": a.quote.quote_id, "yes_event_id": a.yes_event_id})
+
+
+async def _call_reply(ctx: Ctx, conn, lead_id: str, decision_id: int, lang: str) -> dict | None:
+    """The lead's spoken answer to this turn (stored by the executor), applied now, as a last_inbound for the gate.
+    If the process dies before this runs, _process_events applies the same unmarked reply next tick."""
+    row = await (await conn.execute(
+        "select id, text, created_at from messages where decision_id = %s and direction = 'in' and event_id is null"
+        " order by id desc limit 1", (decision_id,))).fetchone()
+    if row is None:
+        return None
+    sig = await extract_signal(ctx.llm, row[1], "voice", lang)
+    e = _call_event(row[0], lead_id, row[1], ctx.sim_day)
+    await db.apply_intent(conn, lead_id, e, sig)
+    await _learn(ctx, conn, lead_id, sig, e.event_id)
+    return {"event_id": e.event_id, "intent": sig.intent, "intent_confidence": sig.intent_confidence, "text": row[1],
+            "received_at": row[2]}
+
+
+async def _instead_of_call(ctx: Ctx, conn, lead_id: str, d: Decision) -> str:
+    """The call agent is unavailable: never dial just to say "someone will contact you". Write, or wait."""
+    chan = _best_channel(await _belief(conn, lead_id), await _consents(conn, lead_id), TEXT_CHANNELS)
+    return await _message(ctx, conn, lead_id, d.model_copy(update={"channel": chan})) if chan else "wait"
+
+
+async def _call(ctx: Ctx, conn, lead_id: str, d: Decision) -> str:
+    """Up to MAX_CALL_TURNS turns; each turn and each quote/confirm proposal passes the gate on its own.
+
+    The price is said only in a turn with {{price}}; the quote is created right before the first such turn.
+    An order is proposed only on a yes that directly answers the latest priced turn (and the gate still requires
+    it to be newer than the quote). close_asked is set before a priced turn is sent. Outside the offer call, a turn
+    that wants the price after the buy question was already asked is replaced by the closing template.
+    """
+    lang, lead_ctx = await _lang(ctx, conn, lead_id), await _lead_ctx(ctx, conn, lead_id)
+    goal = f"{d.action_type}:{d.goal}"  # the first turn keeps the policy's action, e.g. offer:investor
+    lead_ctx["goal"] = goal
+    closing = CallStep(utterance=fallback_message("human", "voice", lang), propose="end")
+    call_id, transcript, last_in, last_in_turn, priced_turn = None, [], None, -1, None
+    status, first_a, last_a = "done", None, None
+    for turn in range(MAX_CALL_TURNS):
+        step = await call_step(ctx.llm, transcript, lead_ctx, lang)
+        if check_text(step.utterance):
+            step = closing
+        wants_price = step.propose == "quote" or PRICE_PLACEHOLDER in step.utterance
+        if wants_price and d.action_type != "offer" and await _close_asked(conn, lead_id):
+            step, wants_price = closing, False  # the buy question is asked once, in calls too
+        if turn == 0 and step == closing:
+            return await _instead_of_call(ctx, conn, lead_id, d)
+        if step == closing:  # hang up instead: the template has no sales value, and the reply may be a missed opt-out
+            break
+        # only the answer to the priced turn itself: a later "Evet" may answer anything (an email offer, the
+        # closing template), and the extractor never sees the question
+        priced_yes = (priced_turn is not None and last_in is not None and last_in_turn == priced_turn
+                      and last_in["intent"] == "yes")
+        if step.propose == "confirm":
+            if priced_yes:
+                status = await _confirm(ctx, conn, lead_id, last_inbound=last_in)
+                break
+            step = step.model_copy(update={"propose": "none"})  # no yes to a price yet: just keep talking
+        first = turn == 0
+        dec = (d.model_copy(update={"action_type": "call", "goal": goal}) if first else
+               Decision(action_type="call", channel="voice", goal="call", values={}, predicted={}))
+        did = await db.new_decision(conn, lead_id, ctx.sim_day, dec)
+        if wants_price and not await _valid_quote(ctx, conn, lead_id) and await _new_quote(
+                ctx, conn, lead_id, did) is None:
+            status = "denied"
+            break
+        a = await _gate(ctx, conn, ProposedAction(lead_id=lead_id, action_type="call", channel="voice", goal=dec.goal,
+                                                  ticket_type=None, source="agent", text=step.utterance,
+                                                  decision_id=did), active_call_id=call_id)
+        if a is None:
+            status = "denied"
+            break
+        if PRICE_PLACEHOLDER in step.utterance:  # fail safe: set before sending (the executor marks text offers only)
+            await conn.execute("update leads set close_asked = true, updated_at = now(), status = case when status"
+                               " in ('new', 'engaged') then 'offered' else status end where lead_id = %s", (lead_id,))
+        status = await _send(ctx, conn, a, {"lead_id": lead_id, "call_id": call_id,
+                                            "utterance": fill_price(step.utterance, a.quote)}, crm=first)
+        if status != "done":
+            break
+        first_a, last_a = first_a or a, a
+        if PRICE_PLACEHOLDER in step.utterance:
+            priced_turn = turn
+        res = await call_result(conn, did)
+        call_id = res.call_id
+        transcript += [{"role": "agent", "text": step.utterance}, {"role": "lead", "text": res.reply_text}]
+        intent = None
+        if res.reply_text and (got := await _call_reply(ctx, conn, lead_id, did, lang)):
+            last_in, last_in_turn, intent = got, turn, got["intent"]
+        if intent in ("no", "opt_out"):
+            break
+        if res.ended or step.propose == "end":
+            if turn == priced_turn and intent == "yes":
+                status = await _confirm(ctx, conn, lead_id, last_inbound=last_in)
+            break
+    if last_a is not None and last_a is not first_a:  # CRM on the first and the last turn only
+        await _crm(ctx, conn, last_a)
+    return status
+
+
+async def _close_asked(conn, lead_id: str) -> bool:
+    return (await (await conn.execute("select close_asked from leads where lead_id = %s", (lead_id,))).fetchone())[0]
+
+
+async def _valid_quote(ctx: Ctx, conn, lead_id: str) -> bool:
+    q = await db.latest_quote(conn, lead_id)
+    return q is not None and q[0].expires_day is not None and q[0].expires_day >= ctx.sim_day
+
+
+async def _incident_somehow(ctx: Ctx, lead_id: str | None, kind: str, detail: dict) -> None:
+    try:
+        async with ctx.pool.connection() as conn:
+            await db.incident(conn, lead_id, kind, detail)
+    except Exception:
+        pass  # nowhere left to record it; the lead is skipped this tick either way
+
+
+async def _on_lead(ctx: Ctx, sem: asyncio.Semaphore, lead_id: str, fn, *args) -> str:
+    try:
+        async with sem, ctx.pool.connection() as conn:
+            try:
+                return await fn(ctx, conn, lead_id, *args)
+            except Exception as e:
+                await db.incident(conn, lead_id, "lead_failed", {"step": fn.__name__, "error": repr(e)[:1000]})
+                return "error"
+    except Exception as e:  # pool timeout, or the incident insert failed
+        await _incident_somehow(ctx, lead_id, "lead_failed", {"step": fn.__name__, "error": repr(e)[:1000]})
+        return "error"
+
+
+def _tally(st: TickStats, status: str, is_order: bool = False) -> None:
+    if status == "done":
+        st.actions += 1
+        st.orders += is_order
+    elif status in ("denied", "dead"):
+        st.denied += 1
+
+
+# 4. human commands -------------------------------------------------------------------------------------------------
+
+async def _command_decision(ctx: Ctx, conn, cid: int, lead_id: str, channel: str | None) -> int:
+    """The command's one decision: created once with its kv link in one transaction, reused after a crash."""
+    key = f"human_command:{cid}"
+    async with conn.transaction():
+        if (did := await db.kv_get(conn, key)) is None:
+            d = Decision(action_type="human_message", channel=channel, goal="human", values={}, predicted={})
+            did = await db.new_decision(conn, lead_id, ctx.sim_day, d, source="human")
+            await db.kv_set(conn, key, did)
+    return int(did)
+
+
+async def _human_message(ctx: Ctx, conn, cid: int, lead_id: str, channel: str | None, text: str) -> tuple[str, str]:
+    did = await _command_decision(ctx, conn, cid, lead_id, channel)
+    status, reason = (await (await conn.execute(
+        "select status, deny_reason from decisions where id = %s", (did,))).fetchone())
+    if status is None:  # not gated yet (first run, or a crash before the gate)
+        a = await _gate(ctx, conn, ProposedAction(lead_id=lead_id, action_type="human_message", channel=channel,
+                                                  goal="human", ticket_type=None, source="human", text=text,
+                                                  decision_id=did))
+        if a is None:
+            return "denied", (await (await conn.execute(
+                "select deny_reason from decisions where id = %s", (did,))).fetchone())[0]
+        sent = await _send(ctx, conn, a, {"lead_id": lead_id, "channel": channel, "text": fill_price(text, a.quote)})
+    elif status == "pending":  # recorded before a crash: the outbox sends the stored body
+        sent = await dispatch(conn, ctx.port, did, ctx.sim_day)
+    else:
+        sent = status
+    return ("denied" if sent in ("denied", "dead") else "done"), (reason if sent == "denied" and reason else sent)
+
+
+async def _human_commands(ctx: Ctx, conn, st: TickStats, blocked: set[str]) -> None:
+    rows = await (await conn.execute(
+        "select id, lead_id, kind, channel, text from human_commands where status = 'new' order by id")).fetchall()
+    for cid, lead_id, kind, channel, text in rows:
+        if lead_id in blocked:
+            continue  # stays new: retried next tick
+        try:
+            status, result = "done", kind
+            if kind == "take":
+                await conn.execute("update leads set owner = 'human', handoff = true, handoff_at = now(),"
+                                   " updated_at = now() where lead_id = %s", (lead_id,))
+                await _ensure_brief(ctx, conn, lead_id)
+            elif kind == "release":
+                await conn.execute("update leads set owner = 'agent', handoff = false, updated_at = now()"
+                                   " where lead_id = %s", (lead_id,))
+            else:
+                status, result = await _human_message(ctx, conn, cid, lead_id, channel, text)
+                _tally(st, status)
+        except Exception as e:
+            status, result = "denied", f"error: {e!r}"[:500]
+            await db.incident(conn, lead_id, "command_failed", {"command_id": cid, "error": repr(e)[:1000]})
+        await conn.execute("update human_commands set status = %s, result = %s where id = %s", (status, result, cid))
+
+
+async def _ensure_brief(ctx: Ctx, conn, lead_id: str) -> None:
+    if await (await conn.execute("select 1 from crm_notes where lead_id = %s and kind = 'handoff_brief'",
+                                 (lead_id,))).fetchone():
+        return
+    lc = await _lead_ctx(ctx, conn, lead_id)
+    body = await handoff_brief(ctx.llm, {"lead_id": lead_id, "motivation": lc["motivation"], "obstacle": lc["obstacle"],
+                                         "consent": await _consents(conn, lead_id), "top_objection": lc["last_message"],
+                                         "do_not_say": ctx.policies.get("banned_claims", [])})
+    await conn.execute("insert into crm_notes (lead_id, kind, body) values (%s, 'handoff_brief', %s)", (lead_id, body))
+
+
+# 5-6. policy and actions -------------------------------------------------------------------------------------------
+
+async def _act(ctx: Ctx, conn, yes_leads: set[str], blocked: set[str], st: TickStats) -> None:
+    avg = (await (await conn.execute("select avg(price) from quotes")).fetchone())[0]
+    if avg:  # real quotes replace the list-price margin as they arrive
+        ctx.cfg = ctx.cfg.model_copy(update={"margin": float(avg)})
+    states = await db.load_states(conn, ctx.sim_day)
+    busy = {r[0] for r in await (await conn.execute(
+        "select distinct lead_id from decisions where status = 'pending'")).fetchall()}  # outbox owns these
+    sem = asyncio.Semaphore(ctx.settings.CONCURRENCY)
+    jobs = []
+    for lead_id, (b, ls) in states.items():
+        if ls.owner != "agent" or lead_id in busy or lead_id in blocked or ls.status in CLOSED_STATUSES:
+            continue
+        if lead_id in yes_leads and ls.has_quote:
+            jobs.append((lead_id, True, _on_lead(ctx, sem, lead_id, _confirm)))
+            continue
+        try:
+            d = choose(b, ls, ctx.cfg, ctx.model, ctx.offer)  # single-step policy for the live run
+        except Exception as e:
+            await db.incident(conn, lead_id, "choose_failed", {"error": repr(e)[:1000]})
+            continue
+        if d.action_type != "wait":
+            jobs.append((lead_id, False, _on_lead(ctx, sem, lead_id, _call if d.channel == "voice" else _message, d)))
+    results = await asyncio.gather(*(j for _, _, j in jobs), return_exceptions=True)
+    for (lead_id, is_order, _), r in zip(jobs, results):
+        if isinstance(r, BaseException):
+            await db.incident(conn, lead_id, "lead_failed", {"error": repr(r)[:1000]})
+        else:
+            _tally(st, r, is_order)
+
+
+# 7-9. refit, priority, panel ---------------------------------------------------------------------------------------
+
+async def _refit(ctx: Ctx, conn) -> None:
+    n = (await (await conn.execute("select count(*) from decisions where actual is not null")).fetchone())[0]
+    if n - int(await db.kv_get(conn, "refit_n", 0)) < MIN_REFIT:
+        return
+    rows = await (await conn.execute(
+        "select d.action_type, d.channel, d.goal, d.actual, l.persona, l.region,"
+        " (select beliefs from twin_snapshots t where t.lead_id = d.lead_id and t.created_at <= d.created_at"
+        "  order by t.id desc limit 1),"
+        " (select count(*) from decisions p where p.lead_id = d.lead_id and p.status = 'done'"
+        "  and p.predicted <> '{}' and p.id < d.id)"
+        " from decisions d join leads l using (lead_id) where d.actual is not null and d.predicted <> '{}'")).fetchall()
+    X, y = [], []
+    for action, channel, goal, actual, persona, region, beliefs, touches in rows:
+        b = from_json(beliefs) if beliefs else prior_for(persona, region)  # the twin as it was when deciding
+        kind = goal.split(":")[0] if action == "call" else action
+        X.append(features(b, kind, channel or "voice", ctx.offer, touches))
+        y.append(actual)
+    ctx.model = ctx.model.refit(np.array(X), np.array(y))
+    await db.kv_set(conn, "response_model", ctx.model.to_json())
+    await db.kv_set(conn, "refit_n", n)
+
+
+async def _priority(ctx: Ctx, conn) -> None:
+    states = await db.load_states(conn, ctx.sim_day)
+    open_ = {lid: (b, ls) for lid, (b, ls) in states.items() if ls.status not in CLOSED_STATUSES}
+    n_obs = dict(await (await conn.execute("select lead_id, count(*) from twin_snapshots group by lead_id")).fetchall())
+
+    def p_yes(lid, b):
+        ls = open_[lid][1]
+        chan = _best_channel(b, ls.consents) or ATTRS["channel"][int(np.argmax(b["channel"]))]
+        return ctx.model.predict(b, "offer", chan, ctx.offer, ls.touches)["yes"]
+
+    ranked = top_leads(why_rows({lid: b for lid, (b, _) in open_.items()}, ctx.offer, n_obs, p_yes), k=len(open_))
+    async with conn.transaction():
+        for lid, score, why in ranked:
+            await conn.execute("update leads set priority = %s, why_now = %s where lead_id = %s", (score, why, lid))
+    for lid, _, _ in ranked[:TOP_BRIEFS]:
+        if open_[lid][1].owner == "agent":
+            await _ensure_brief(ctx, conn, lid)
+
+
+async def _panel(ctx: Ctx, conn) -> None:
+    for (qid,) in await (await conn.execute(
+            "select id from panel_queries where status = 'new' order by id")).fetchall():
+        try:
+            await answer_panel(conn, ctx.llm, qid)
+        except Exception as e:  # the query is already marked failed; keep answering the others
+            await db.incident(conn, None, "panel_failed", {"query_id": qid, "error": repr(e)[:1000]})

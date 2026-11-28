@@ -1,0 +1,36 @@
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    DATABASE_URL: str = "postgresql://girco:girco@localhost:55433/girco"
+    SANDBOX_BASE_URL: str = "http://localhost:8001"
+    SANDBOX_API_KEY: str = ""
+    OPENAI_API_KEY: str = ""
+    # shortcut: model ids and prices are placeholders, set them from the account's model list at build start
+    LLM_MODEL_SMALL: str = "gpt-5-mini"
+    LLM_MODEL_MID: str = "gpt-5"
+    LLM_PRICE_SMALL_IN: float = 0.25  # USD per 1M tokens
+    LLM_PRICE_SMALL_OUT: float = 2.0
+    LLM_PRICE_MID_IN: float = 1.25
+    LLM_PRICE_MID_OUT: float = 10.0
+    LLM_COST_CAP_USD: float = 130.0
+    MAX_TOUCHES: int = 5
+    MIN_GAP_DAYS: int = 2
+    SIM_DAYS: int = 21
+    C_OPT: float = 1.5
+    C_TOUCH: float = 0.03
+    CONCURRENCY: int = 20
+    KILL_FILE: str = "KILL"
+    DEFAULT_LANG: str = "tr"
+    TICK_INTERVAL_S: float = 0.0
+    YES_MIN_CONFIDENCE: float = 0.85
+    CANARY_LEADS: int = 0  # 0 = off
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

@@ -1,0 +1,11 @@
+FROM python:3.12-slim
+WORKDIR /app
+COPY pyproject.toml ./
+COPY agent ./agent
+COPY fake_sandbox ./fake_sandbox
+# editable keeps agent.loop.ROOT == /app (plain install would resolve it into site-packages)
+RUN pip install --no-cache-dir -e . \
+    && useradd -m girco && mkdir -p /app/control && chown girco /app/control
+ENV KILL_FILE=/app/control/KILL PYTHONUNBUFFERED=1
+USER girco
+CMD ["python", "-m", "agent"]

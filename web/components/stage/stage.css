@@ -1,0 +1,46 @@
+/* Diaspora stage (style B). Values from docs/design/diaspora-3d.html; classes prefixed ds- to stay local. */
+.ds-stage { position: relative; overflow: hidden; border-radius: 28px; background: var(--night); color: var(--night-ink); }
+.ds-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.ds-ov { position: absolute; z-index: 2; }
+.ds-glass { background: rgba(20, 20, 22, .72); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--night-line); }
+.ds-title { left: 28px; top: 28px; pointer-events: none; }
+.ds-title h2 { font-size: 34px; font-weight: 700; letter-spacing: -0.4px; line-height: 1.1; }
+.ds-title p { color: var(--night-dim); font-size: 14px; letter-spacing: -0.15px; margin-top: 6px; max-width: 420px; }
+.ds-big { font-size: 64px; font-weight: 700; letter-spacing: -1.5px; color: var(--accent); font-variant-numeric: tabular-nums; line-height: 1; }
+
+.ds-league { left: 28px; bottom: 26px; width: 250px; border-radius: 18px; padding: 16px 18px; font-size: 13px; letter-spacing: -0.08px; }
+.ds-league .row { display: grid; grid-template-columns: 18px 1fr auto; gap: 10px; align-items: center; margin-top: 10px; }
+.ds-league .row .b { grid-column: 2 / 4; height: 4px; border-radius: 2px; background: var(--night-line); overflow: hidden; margin-top: 4px; }
+.ds-league .row .b i { display: block; height: 100%; background: var(--accent); transition: width .6s; }
+
+.ds-ctl { right: 28px; bottom: 26px; display: flex; flex-direction: column; gap: 8px; }
+.ds-ctl button { width: 38px; height: 38px; border-radius: 50%; color: var(--night-ink); display: grid; place-items: center; cursor: pointer; transition: background .2s, color .2s; }
+.ds-ctl button:hover, .ds-ctl button:focus-visible { background: var(--accent); color: var(--ink); border-color: var(--accent); outline: none; }
+.ds-hint { right: 80px; bottom: 30px; font-size: 12px; letter-spacing: -0.08px; color: var(--night-dim); border-radius: 999px; padding: 8px 14px; transition: opacity .6s; pointer-events: none; }
+.ds-hint b { color: var(--night-ink); font-weight: 600; }
+.ds-hint.used { opacity: .35; }
+
+.ds-ms { left: 50%; top: 50%; transform: translate(-50%, -50%) scale(.9); opacity: 0; transition: all .5s cubic-bezier(.2, .8, .2, 1); text-align: center; pointer-events: none; }
+.ds-ms.on { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+.ds-ms div { font-size: 96px; font-weight: 700; letter-spacing: 0; color: var(--accent); line-height: 1; text-shadow: 0 0 40px rgba(0, 0, 0, .6); }
+.ds-ms span { display: block; font-size: 17px; font-weight: 600; letter-spacing: -0.43px; margin-top: 8px; }
+
+/* labels and info card are written by scene.ts into .ds-labels */
+.ds-labels { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.ds-lab { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; letter-spacing: -0.08px; color: var(--night-ink); white-space: nowrap; transition: opacity .35s; will-change: transform; opacity: 0; }
+.ds-lab::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); flex: none; }
+.ds-lab span { color: var(--night-dim); font-weight: 500; }
+.ds-lab.ist b { color: var(--accent); }
+.ds-tip { position: absolute; left: 0; top: 0; z-index: 3; min-width: 180px; background: rgba(20, 20, 22, .88); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--night-line); border-radius: 14px; padding: 12px 14px; font-size: 13px; letter-spacing: -0.08px; opacity: 0; transition: opacity .15s; }
+.ds-tip.on { opacity: 1; }
+.ds-tip > b { display: block; font-size: 15px; font-weight: 600; letter-spacing: -0.2px; margin-bottom: 6px; }
+.ds-tip .tr { display: flex; justify-content: space-between; gap: 16px; color: var(--night-dim); margin-top: 3px; }
+.ds-tip .tr b { color: var(--night-ink); font-weight: 500; }
+.ds-tip .bar { height: 4px; border-radius: 2px; background: var(--night-line); margin: 8px 0 2px; overflow: hidden; }
+.ds-tip .bar i { display: block; height: 100%; background: var(--accent); }
+.ds-tip small { display: block; margin-top: 8px; font-size: 11px; color: #5C5C62; }
+
+/* static fallback (no WebGL) */
+.ds-list { position: absolute; left: 28px; right: 28px; top: 224px; bottom: 26px; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); align-content: start; gap: 8px 24px; font-size: 13px; letter-spacing: -0.08px; }
+.ds-list li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--night-line); }
+.ds-list li span { color: var(--night-dim); }
