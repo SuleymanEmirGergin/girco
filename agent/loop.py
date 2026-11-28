@@ -59,6 +59,7 @@ class Ctx:
     offer: OfferFeatures
     policies: dict
     sim_day: int
+    leads_day: int = -1  # sim day of the last full lead refresh in this process (-1: refresh on boot)
 
 
 @dataclass
@@ -272,11 +273,13 @@ async def _refresh_leads(ctx: Ctx, conn) -> None:
     unlocked = await (await conn.execute(
         "select event_id from events where type = 'lead_unlocked' and processed_at is null")).fetchall()
     known = (await (await conn.execute("select count(*) from leads")).fetchone())[0]
-    if unlocked or not known:
+    # also once per sim day and on boot: new leads, deal stages and permissions change on the server
+    if unlocked or not known or ctx.leads_day != ctx.sim_day:
         await db.upsert_leads(conn, await ctx.port.list_leads())  # on failure the events stay unprocessed: retried
-        # a lead the server already booked (an order made before this DB existed) is never sold to again
-        await conn.execute("update leads set status = 'won' where persona->>'deal_stage' = 'booked' and status <> 'won'")
+        ctx.leads_day = ctx.sim_day
         await conn.execute("update events set processed_at = now() where event_id = any(%s)", ([r[0] for r in unlocked],))
+    # every tick, not only on a refresh: a DB filled before this rule existed is fixed too (cheap, indexed by status)
+    await conn.execute("update leads set status = 'won' where persona->>'deal_stage' = 'booked' and status <> 'won'")
 
 
 async def _belief(conn, lead_id: str) -> Belief:

@@ -556,3 +556,16 @@ async def test_a_lead_the_server_already_booked_is_never_contacted(env):
     await loop.tick(ctx)
     assert rows(env.conn, "select status from leads where lead_id = 'L1'") == [("won",)]
     assert not port.sent_to("L1") and port.sent_to("L2")
+
+
+async def test_a_booking_seen_on_a_later_refresh_closes_the_lead(env):
+    port = StubPort([lead("L1")])
+    ctx = await boot(env, port)
+    async with env.pool.connection() as conn:
+        await loop._refresh_leads(ctx, conn)
+        port.leads = [Lead(lead_id="L1", region="US", channels=["email"], persona={"lang": "en", "deal_stage": "booked"})]
+        await loop._refresh_leads(ctx, conn)  # same day: no new list call, status untouched
+        assert rows(env.conn, "select status from leads") == [("new",)]
+        ctx.sim_day += 1
+        await loop._refresh_leads(ctx, conn)
+    assert rows(env.conn, "select status from leads") == [("won",)]
