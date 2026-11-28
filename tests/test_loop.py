@@ -538,3 +538,12 @@ async def test_sold_out_tier_falls_back_to_another_tier(env):
     quotes = port.sent_to("L1", "quote")
     assert len(quotes) == 2 and quotes[1][2].endswith("|alt")
     assert q is not None and q.ticket_type == "pass_community"
+
+
+async def test_canary_leads_limits_who_the_agent_touches(env):
+    port = StubPort([lead("L1"), lead("L2"), lead("L3")])
+    ctx = await boot(env, port)
+    ctx.settings = ctx.settings.model_copy(update={"CANARY_LEADS": 1})
+    await loop.tick(ctx)
+    touched = {w[1] for w in port.writes}
+    assert touched == {"L1"}  # the first lead by id only

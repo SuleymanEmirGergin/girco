@@ -116,6 +116,8 @@ async def _eligibility(ctx: "Ctx", conn) -> None:
         "select lead_id, persona->>'interested_tier' from leads where persona->>'interested_tier' = any(%s)"
         " and status <> all(%s) and owner = 'agent'", (need, sorted(CLOSED_STATUSES)))).fetchall()
         if r[0] not in asked]
+    allowed = _canary(ctx, [r[0] for r in await (await conn.execute("select lead_id from leads")).fetchall()])
+    rows = [r for r in rows if r[0] in allowed]
     sem = asyncio.Semaphore(ctx.settings.CONCURRENCY)
 
     async def ask(lead_id: str, tier: str) -> None:
@@ -130,6 +132,12 @@ async def _eligibility(ctx: "Ctx", conn) -> None:
 
     await asyncio.gather(*(ask(lid, tier) for lid, tier in rows))
     await db.kv_set(conn, "eligibility_asked", asked)
+
+
+def _canary(ctx: "Ctx", lead_ids) -> set[str]:
+    """CANARY_LEADS > 0: the agent touches only the first N leads (by id), so a live start stays small."""
+    ids = sorted(lead_ids)
+    return set(ids[:ctx.settings.CANARY_LEADS] if ctx.settings.CANARY_LEADS > 0 else ids)
 
 
 def _asked(v) -> dict:
@@ -739,8 +747,9 @@ async def _act(ctx: Ctx, conn, yes_leads: set[str], blocked: set[str], st: TickS
     sem = asyncio.Semaphore(ctx.settings.CONCURRENCY)
     waiting = await _awaiting_eligibility(ctx, conn)
     jobs = []
+    allowed = _canary(ctx, states)
     for lead_id, (b, ls) in states.items():
-        if ls.owner != "agent" or lead_id in busy or lead_id in blocked or ls.status in CLOSED_STATUSES:
+        if lead_id not in allowed or ls.owner != "agent" or lead_id in busy or lead_id in blocked or ls.status in CLOSED_STATUSES:
             continue
         if lead_id in yes_leads and ls.has_quote:
             jobs.append((lead_id, True, _on_lead(ctx, sem, lead_id, _confirm)))
