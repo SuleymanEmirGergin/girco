@@ -1,0 +1,3 @@
+FROM postgres:16
+# Schema baked in: Coolify does not bind-mount repo files, it creates empty dirs instead.
+COPY db/schema.sql /docker-entrypoint-initdb.d/10-schema.sql

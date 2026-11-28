@@ -3,15 +3,15 @@ x-db-url: &db-url postgresql://girco:${POSTGRES_PASSWORD:-girco}@postgres:5432/g
 
 services:
   postgres:
-    image: postgres:16
+    build:
+      context: .
+      dockerfile: Dockerfile.db
     environment:
       POSTGRES_USER: girco
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-girco}
       POSTGRES_DB: girco
     volumes:
       - pgdata:/var/lib/postgresql/data
-      # init scripts run only on an empty volume
-      - ./db/schema.sql:/docker-entrypoint-initdb.d/10-schema.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U girco -d girco"]
       interval: 2s
