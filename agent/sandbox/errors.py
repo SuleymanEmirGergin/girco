@@ -29,6 +29,8 @@ def error_for(status: int, body: str) -> SandboxError:
     code, retryable = envelope(body)
     if status == 403:  # CHANNEL_CONSENT_REQUIRED, OPTED_OUT, ...: never retried, whatever the body says
         e = SandboxForbidden(status, body)
+    elif status == 422 and code == "VALIDATION_ERROR":  # our request is malformed: says nothing about the lead
+        e = SandboxFatal(status, body)
     elif status == 422:  # GUEST_CONFIRMATION_MISSING, IDEMPOTENCY_CONFLICT, ...: never retried
         e = SandboxUnprocessable(status, body)
     elif retryable or is_retryable(status):  # 429, 5xx, 409 IDEMPOTENCY_IN_PROGRESS

@@ -61,6 +61,9 @@ def _ts(v) -> datetime:
     return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
 
 
+EMAIL_SUBJECT = "Global Connect Istanbul"  # required for a new e-mail thread (live 422 on 29.11); no digits, no claims
+
+
 def _lead(x: dict, perm: dict | None, stage: str | None = None) -> Lead:
     perm = perm or {}  # a lead missing from the run state has no permitted channel: fail closed
     channels = [] if perm.get("opted_out_all") else [c for c in ("voice", "whatsapp", "email") if perm.get(c) is True]
@@ -293,7 +296,8 @@ class HttpSandbox(SandboxPort):
         if channel not in TEXT_CHANNELS:  # our bug, not the lead's refusal: dead letter, no freeze
             raise SandboxFatal(0, f"channel {channel!r} cannot be messaged")
         return await self._call("POST", "/messages", idem_key=key,
-                                json={"lead_id": lead_id, "channel": channel, "text": text},
+                                json={"lead_id": lead_id, "channel": channel, "text": text,
+                                      **({"subject": EMAIL_SUBJECT} if channel == "email" else {})},
                                 parse=lambda d: d["message_id"])
 
     async def call_turn(self, lead_id: str, call_id: str | None, utterance: str, idem_key: str) -> CallTurn:

@@ -42,7 +42,20 @@ async def test_send_message_sets_idempotency_and_auth_and_reads_202(sb):
     assert await sb.send_message("lead_001", "email", "hi", "idem-1") == "msg_1"
     req = route.calls.last.request
     assert req.headers["Idempotency-Key"] == "idem-1" and req.headers["Authorization"] == "Bearer sbx_team_x"
-    assert body(route) == {"lead_id": "lead_001", "channel": "email", "text": "hi"}
+    # live 422 on 29.11: a new e-mail thread needs a subject
+    assert body(route) == {"lead_id": "lead_001", "channel": "email", "text": "hi", "subject": "Global Connect Istanbul"}
+
+
+@respx.mock
+async def test_whatsapp_has_no_subject_and_a_validation_422_is_our_bug_not_the_leads(sb):
+    route = respx.post(f"{BASE}/messages").mock(side_effect=[
+        httpx.Response(202, json={"message_id": "m1"}),
+        httpx.Response(422, json={"error": {"code": "VALIDATION_ERROR", "message": "x", "request_id": "r",
+                                            "retryable": False}})])
+    await sb.send_message("lead_001", "whatsapp", "hi", "k1")
+    assert "subject" not in body(route)
+    with pytest.raises(SandboxFatal):  # dead letter, the lead is not frozen
+        await sb.send_message("lead_001", "email", "hi", "k2")
 
 
 @respx.mock
