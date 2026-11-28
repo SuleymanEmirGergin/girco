@@ -61,14 +61,14 @@ def _ts(v) -> datetime:
     return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
 
 
-def _lead(x: dict, perm: dict | None) -> Lead:
+def _lead(x: dict, perm: dict | None, stage: str | None = None) -> Lead:
     perm = perm or {}  # a lead missing from the run state has no permitted channel: fail closed
     channels = [] if perm.get("opted_out_all") else [c for c in ("voice", "whatsapp", "email") if perm.get(c) is True]
     loc = x.get("location") or {}
     lang = (x.get("preferred_language") or "").split("-")[0].lower()
     persona = {"lang": lang or None, "name": x.get("name"), "segment": x.get("segment"),
                "interested_tier": x.get("interested_tier"), "city": loc.get("city"), "country": loc.get("country"),
-               "time_zone": loc.get("time_zone"), "also_speaks": x.get("also_speaks")}
+               "time_zone": loc.get("time_zone"), "also_speaks": x.get("also_speaks"), "deal_stage": stage}
     return Lead(lead_id=x["id"], region=_region(loc.get("country")), channels=channels,
                 persona={k: v for k, v in persona.items() if v is not None})
 
@@ -213,7 +213,8 @@ class HttpSandbox(SandboxPort):
         leads, _ = await self._pages("/leads", {"limit": PAGE_LIMIT})
         state = await self._call("GET", f"/runs/{await self._run()}/state")
         perms = _mapped(lambda: {x["lead_id"]: x.get("permissions") or {} for x in state["leads"]}, state)
-        return _mapped(lambda: [_lead(x, perms.get(x["id"])) for x in leads], leads)
+        stages = {x.get("lead_id"): x.get("deal_stage") for x in state.get("leads") or []}
+        return _mapped(lambda: [_lead(x, perms.get(x["id"]), stages.get(x["id"])) for x in leads], leads)
 
     async def poll_events(self, cursor: str | None) -> tuple[list[Event], str | None]:
         await self._ensure_epoch()

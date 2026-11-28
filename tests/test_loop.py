@@ -547,3 +547,12 @@ async def test_canary_leads_limits_who_the_agent_touches(env):
     await loop.tick(ctx)
     touched = {w[1] for w in port.writes}
     assert touched == {"L1"}  # the first lead by id only
+
+
+async def test_a_lead_the_server_already_booked_is_never_contacted(env):
+    booked = Lead(lead_id="L1", region="US", channels=["email"], persona={"lang": "en", "deal_stage": "booked"})
+    port = StubPort([booked, lead("L2")])
+    ctx = await boot(env, port)
+    await loop.tick(ctx)
+    assert rows(env.conn, "select status from leads where lead_id = 'L1'") == [("won",)]
+    assert not port.sent_to("L1") and port.sent_to("L2")

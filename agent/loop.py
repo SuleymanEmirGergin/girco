@@ -274,6 +274,8 @@ async def _refresh_leads(ctx: Ctx, conn) -> None:
     known = (await (await conn.execute("select count(*) from leads")).fetchone())[0]
     if unlocked or not known:
         await db.upsert_leads(conn, await ctx.port.list_leads())  # on failure the events stay unprocessed: retried
+        # a lead the server already booked (an order made before this DB existed) is never sold to again
+        await conn.execute("update leads set status = 'won' where persona->>'deal_stage' = 'booked' and status <> 'won'")
         await conn.execute("update events set processed_at = now() where event_id = any(%s)", ([r[0] for r in unlocked],))
 
 
