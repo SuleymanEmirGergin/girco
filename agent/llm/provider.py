@@ -31,7 +31,8 @@ class LLM:
         if self._client is None:
             from openai import AsyncOpenAI
 
-            self._client = AsyncOpenAI(api_key=self.s.OPENAI_API_KEY or None, timeout=30, max_retries=1)
+            self._client = AsyncOpenAI(api_key=self.s.OPENAI_API_KEY or None, base_url=self.s.OPENAI_BASE_URL or None,
+                                       timeout=30, max_retries=1)
         return self._client
 
     async def total_cost(self) -> float:
@@ -78,6 +79,8 @@ class LLM:
                 input=[{"role": "system", "content": system}, {"role": "user", "content": user}],
                 text_format=schema,
                 max_output_tokens=max_out,
+                # reasoning models spend output tokens thinking; a low effort keeps max_out for the answer
+                **({"reasoning": {"effort": self.s.LLM_REASONING}} if self.s.LLM_REASONING else {}),
             )
         except Exception as e:  # network, auth, missing key, parse failure: degrade instead of stopping
             ms = int((time.perf_counter() - t0) * 1000)

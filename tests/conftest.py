@@ -13,6 +13,8 @@ if sys.platform == "win32":
 
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")  # real env vars still win
+for _k in [k for k in os.environ if k.startswith(("OPENAI_", "LLM_"))]:
+    del os.environ[_k]  # the live LLM setup in .env must not leak into tests' defaults (models, prices, gateway)
 SCHEMA_PATH = ROOT / "db" / "schema.sql"
 TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL", "postgresql://girco:girco@localhost:55433/girco_test"

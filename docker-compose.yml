@@ -27,7 +27,12 @@ services:
       DATABASE_URL: *db-url
       SANDBOX_BASE_URL: ${SANDBOX_BASE_URL:-http://fake:8001}
       SANDBOX_API_KEY: ${SANDBOX_API_KEY:-}
+      SANDBOX_EPOCH: ${SANDBOX_EPOCH:-}
+      DAY_SECONDS: ${DAY_SECONDS:-86400}
+      APPLY_CAMPAIGNS: ${APPLY_CAMPAIGNS:-true}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # the SDK reads this env; never empty (an empty string breaks it). Wiro's gateway: https://llm.wiro.ai/v1
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
       LLM_MODEL_SMALL: ${LLM_MODEL_SMALL:-gpt-5-mini}
       LLM_MODEL_MID: ${LLM_MODEL_MID:-gpt-5}
       LLM_PRICE_SMALL_IN: ${LLM_PRICE_SMALL_IN:-0.25}
@@ -36,11 +41,12 @@ services:
       LLM_PRICE_MID_OUT: ${LLM_PRICE_MID_OUT:-10.0}
       C_OPT: ${C_OPT:-1.5}
       C_TOUCH: ${C_TOUCH:-0.03}
+      LLM_REASONING: ${LLM_REASONING:-}
       LLM_COST_CAP_USD: ${LLM_COST_CAP_USD:-130.0}
       MAX_TOUCHES: ${MAX_TOUCHES:-5}
       MIN_GAP_DAYS: ${MIN_GAP_DAYS:-2}
       SIM_DAYS: ${SIM_DAYS:-21}
-      CONCURRENCY: ${CONCURRENCY:-20}
+      CONCURRENCY: ${CONCURRENCY:-8}
       DEFAULT_LANG: ${DEFAULT_LANG:-tr}
       TICK_INTERVAL_S: ${TICK_INTERVAL_S:-0.0}
       YES_MIN_CONFIDENCE: ${YES_MIN_CONFIDENCE:-0.85}

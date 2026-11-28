@@ -19,7 +19,7 @@ class Lead(BaseModel):
 class Event(BaseModel):
     event_id: str
     lead_id: str | None
-    type: Literal["reply", "opt_out", "call_ended", "lead_unlocked", "order_confirmed", "other"]
+    type: Literal["reply", "opt_out", "call_ended", "lead_unlocked", "order_confirmed", "approval", "eligibility", "other"]
     channel: Channel | None
     text: str | None
     sim_day: int
@@ -78,9 +78,15 @@ class SandboxPort(Protocol):
 
     async def call_turn(self, lead_id: str, call_id: str | None, utterance: str, idem_key: str) -> CallTurn: ...
 
-    async def confirm_order(self, lead_id: str, quote_id: str, idem_key: str) -> dict: ...
+    async def clock_day(self) -> int: ...
 
-    async def upsert_crm(self, lead_id: str, status: str, notes: str, quote_id: str | None, idem_key: str) -> None: ...
+    async def request_eligibility(self, lead_id: str, tier_id: str, idem_key: str) -> None: ...
+
+    async def confirm_order(self, lead_id: str, quote_id: str, idem_key: str,
+                            approval_id: str | None = None) -> dict: ...
+
+    async def upsert_crm(self, lead_id: str, status: str, notes: str, quote_id: str | None, idem_key: str,
+                         kind: str = "touchpoint") -> None: ...
 
 
 class SandboxError(Exception):

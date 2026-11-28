@@ -41,7 +41,7 @@ class StubPort:
         await self._hit("call_turn", lead_id=lead_id, call_id=call_id, utterance=utterance, idem_key=idem_key)
         return CallTurn(call_id="C1", reply_text="Merhaba, buyrun", ended=False)
 
-    async def confirm_order(self, lead_id, quote_id, idem_key):
+    async def confirm_order(self, lead_id, quote_id, idem_key, approval_id=None):
         await self._hit("confirm_order", lead_id=lead_id, quote_id=quote_id, idem_key=idem_key)
         return {"order_id": "O1", "status": "confirmed"}
 

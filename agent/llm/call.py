@@ -6,6 +6,7 @@ from pydantic import BaseModel
 
 from agent.llm.provider import LLM, Abstain, BudgetExceeded
 from agent.llm.templates import fallback_message
+from agent.llm.write import with_facts
 from agent.twin.beliefs import ATTRS
 
 SYSTEM = (
@@ -34,10 +35,10 @@ def _fallback(lang: str, transcript: list[dict], goal: str | None) -> CallStep:
     return CallStep(utterance=fallback_message("human", "voice", lang), propose="end")
 
 
-async def call_step(llm: LLM, transcript: list[dict], lead_ctx: dict, lang: str) -> CallStep:
+async def call_step(llm: LLM, transcript: list[dict], lead_ctx: dict, lang: str, facts: str = "") -> CallStep:
     user = f"language: {lang}\nlead_context: {lead_ctx}\ntranscript: {transcript}"
     try:
-        out = await llm.parse("call", "mid", SYSTEM, user, CallStep, lead_id=lead_ctx.get("lead_id"), max_out=500)
+        out = await llm.parse("call", "mid", with_facts(SYSTEM, facts), user, CallStep, lead_id=lead_ctx.get("lead_id"), max_out=500)
     except (BudgetExceeded, Abstain):
         return _fallback(lang, transcript, lead_ctx.get("goal"))
     if not out.utterance.strip() or re.search(r"\d", out.utterance):  # same deterministic rule as the writer

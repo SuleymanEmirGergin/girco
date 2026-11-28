@@ -116,9 +116,22 @@ async def gate_context(conn, lead_id: str, sim_day: int, kill: bool) -> GateCont
     if row:
         inbound = {"event_id": row[0], "intent": row[1]["intent"], "intent_confidence": row[1]["intent_confidence"],
                    "text": row[2], "received_at": row[3]}
+    appr = await approval_for(conn, lead_id, quote.quote_id) if quote else None
+    if appr:  # the server recorded the customer's explicit yes to this very quote: that is the yes the order rides on
+        inbound = {"event_id": appr[0], "intent": "yes", "intent_confidence": 1.0, "text": "", "received_at": appr[2]}
     return GateContext(lead_status=lead[0], owner=lead[1], consents=consents, touches=lead[2], last_touch_day=lead[3],
                        close_asked=lead[4], sim_day=sim_day, order_exists=order is not None, latest_quote=quote,
-                       last_inbound=inbound, kill_file_present=kill, latest_quote_at=quote_at)
+                       last_inbound=inbound, kill_file_present=kill, latest_quote_at=quote_at,
+                       approval_id=appr[1] if appr else None)
+
+
+async def approval_for(conn, lead_id: str, quote_id: str) -> tuple[str, str, object] | None:
+    """(event_id, approval_id, created_at) of the server's customer.approval_recorded for this lead and quote."""
+    return await (await conn.execute(
+        "select event_id, coalesce(payload->'raw'->'payload'->>'approval_id', payload->'raw'->'data'->>'approval_id'),"
+        " created_at from events where lead_id = %s and type = 'approval'"
+        " and coalesce(payload->'raw'->'payload'->>'quote_id', payload->'raw'->'data'->>'quote_id') = %s"
+        " order by created_at desc limit 1", (lead_id, quote_id))).fetchone()
 
 
 async def new_decision(conn, lead_id: str, sim_day: int, d: Decision, source: str = "agent",

@@ -112,7 +112,7 @@ async def _send(port: SandboxPort, action_type: str, req: dict, key: str):
     if action_type == "call":
         return await port.call_turn(req["lead_id"], req.get("call_id"), req["utterance"], key)
     if action_type == "confirm_order":
-        return await port.confirm_order(req["lead_id"], req["quote_id"], key)
+        return await port.confirm_order(req["lead_id"], req["quote_id"], key, req.get("approval_id"))
     raise ValueError(f"action type {action_type} cannot be dispatched")
 
 

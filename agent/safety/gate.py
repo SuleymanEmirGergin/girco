@@ -128,6 +128,7 @@ class GateContext(BaseModel):
     kill_file_present: bool
     latest_quote_at: datetime | None = None
     active_call_id: str | None = None
+    approval_id: str | None = None  # the server's recorded customer approval for latest_quote
 
 
 class Denial(BaseModel):
@@ -150,6 +151,7 @@ class ApprovedAction:
     quote: Quote | None
     yes_event_id: str | None = None  # confirm_order: the inbound yes the gate approved
     call_id: str | None = None       # call: None for the first turn, the active call_id for a continuation
+    approval_id: str | None = None   # confirm_order: the server's recorded approval, sent with the confirm
 
     def __post_init__(self, token):
         if token is not _GATE_TOKEN:
@@ -250,4 +252,5 @@ def check(a: ProposedAction, ctx: GateContext, cfg: Settings) -> ApprovedAction 
         quote=FrozenQuote.of(ctx.latest_quote) if ctx.latest_quote else None,
         yes_event_id=(ctx.last_inbound or {}).get("event_id") if is_confirm else None,
         call_id=ctx.active_call_id if a.action_type == "call" else None,
+        approval_id=ctx.approval_id if is_confirm else None,
     )

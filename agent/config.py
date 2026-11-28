@@ -9,7 +9,14 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "postgresql://girco:girco@localhost:55433/girco"
     SANDBOX_BASE_URL: str = "http://localhost:8001"
     SANDBOX_API_KEY: str = ""
+    # ISO start of the run clock: sim_day 0. Empty: the run's started_at/created_at, else its clock.now at boot
+    SANDBOX_EPOCH: str = ""
+    # length of one sim day in real seconds: the contest runs 21 rounds in hours, not 21 calendar days
+    DAY_SECONDS: int = 86400
+    # quote with the best server-listed campaign (more yeses, less margin each); turn off if net profit suffers
+    APPLY_CAMPAIGNS: bool = True
     OPENAI_API_KEY: str = ""
+    OPENAI_BASE_URL: str = ""  # empty: api.openai.com. Wiro gateway: https://llm.wiro.ai/v1, key "<key>:<secret>"
     # shortcut: model ids and prices are placeholders, set them from the account's model list at build start
     LLM_MODEL_SMALL: str = "gpt-5-mini"
     LLM_MODEL_MID: str = "gpt-5"
@@ -17,6 +24,7 @@ class Settings(BaseSettings):
     LLM_PRICE_SMALL_OUT: float = 2.0
     LLM_PRICE_MID_IN: float = 1.25
     LLM_PRICE_MID_OUT: float = 10.0
+    LLM_REASONING: str = ""  # e.g. "low" for reasoning models; empty sends no reasoning field
     LLM_COST_CAP_USD: float = 130.0
     MAX_TOUCHES: int = 5
     MIN_GAP_DAYS: int = 2

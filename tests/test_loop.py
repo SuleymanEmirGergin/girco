@@ -62,6 +62,12 @@ class StubPort:
     async def list_leads(self):
         return self.leads
 
+    async def clock_day(self):
+        return 0  # the run clock never moves past the events' days here
+
+    async def request_eligibility(self, lead_id, tier_id, idem_key):
+        self.writes.append(("eligibility", lead_id, tier_id, idem_key))
+
     async def poll_events(self, cursor):
         self.polls += 1
         return (self.batches.pop(0) if self.batches else []), str(self.polls)
@@ -90,11 +96,11 @@ class StubPort:
         reply, ended = reply if isinstance(reply, tuple) else (reply, reply is None)
         return CallTurn(call_id="C1", reply_text=reply, ended=ended)
 
-    async def confirm_order(self, lead_id, quote_id, idem_key):
-        self.writes.append(("confirm", lead_id, quote_id, idem_key))
+    async def confirm_order(self, lead_id, quote_id, idem_key, approval_id=None):
+        self.writes.append(("confirm", lead_id, quote_id, idem_key, approval_id))
         return {"order_id": "O1", "status": "confirmed"}
 
-    async def upsert_crm(self, lead_id, status, notes, quote_id, idem_key):
+    async def upsert_crm(self, lead_id, status, notes, quote_id, idem_key, kind="touchpoint"):
         self.writes.append(("crm", lead_id, status, quote_id, idem_key))
 
     def sent_to(self, lead_id, kind="send"):
@@ -236,15 +242,21 @@ async def test_call_turn_confirm_goes_through_gate(env, yes, ordered):
     calls = port.sent_to("L1", "call")
     assert [c[2] for c in calls] == [None, "C1"]
     assert "450.00 USD" in calls[1][3]
+    # no confirm inside the call: the order waits for the server's recorded approval (422 and a frozen lead otherwise)
+    assert port.sent_to("L1", "confirm") == []
+    if ordered:  # like the real run, the server records the yes to the priced quote as an event
+        [(qid,)] = rows(env.conn, "select quote_id from quotes where lead_id = 'L1'")
+        port.batches = [[Event(event_id="evt_appr", lead_id="L1", type="approval", channel=None, text=None, sim_day=0,
+                               payload={"raw": {"event_type": "customer.approval_recorded",
+                                                "payload": {"quote_id": qid, "approval_id": "appr_1"}}})]]
+        await loop.tick(ctx)
     confirms = port.sent_to("L1", "confirm")
     status = rows(env.conn, "select status from decisions where lead_id = 'L1' and action_type = 'confirm_order'")
     if ordered:
-        assert len(confirms) == 1 and status == [("done",)]
-        [(yes_event,)] = rows(env.conn, "select yes_event_id from orders where lead_id = 'L1'")
-        assert yes_event.startswith("msg:")
-    else:
-        assert confirms == [] and status == [("denied",)]
-        assert rows(env.conn, "select rule from gate_log where lead_id = 'L1'") == [("ORDER",)]
+        assert len(confirms) == 1 and confirms[0][-1] == "appr_1" and status == [("done",)]
+        assert rows(env.conn, "select yes_event_id from orders where lead_id = 'L1'") == [("evt_appr",)]
+    else:  # a hedged yes: the server records no approval, so no order is even attempted
+        assert confirms == [] and status == []
 
 
 async def test_three_ticks_against_fake_sandbox_no_violations(env):
@@ -263,6 +275,7 @@ async def test_three_ticks_against_fake_sandbox_no_violations(env):
         await sb.aclose()
     assert sum(s.actions for s in stats) > 0
     assert m["violations"] == 0 and m["duplicate_orders"] == 0, m["violation_log"]
+    assert m["orders"] > 0  # quote -> hold -> confirm went through with the customer's recorded approval
     assert rows(env.conn, "select coalesce(max(n), 0) from (select count(*) n from orders group by lead_id) t")[0][0] <= 1
     assert rows(env.conn, "select count(*) from incidents where kind not in ('crm_sync_failed')") == [(0,)]
     # the call agent is down (no CallStep route): calls still go out on templates (first turn by goal), and
@@ -474,3 +487,54 @@ async def test_templated_call_never_sends_the_closing_turn(env, reply):
     await loop.tick(ctx)
     assert len(port.sent_to("L1", "call")) == 1
     assert port.sent_to("L1", "call")[0][2] is None  # the first turn
+
+
+TIERS = [{"ticket_type": "pass_community", "list_price": 169, "currency": "USD", "requires_approval": False},
+         {"ticket_type": "pass_investor", "list_price": 549, "currency": "USD", "requires_approval": True}]
+
+
+async def test_eligibility_is_asked_once_and_its_answer_picks_the_tier(env):
+    leads = [Lead(lead_id=lid, region="US", channels=["email"], persona={"lang": "en", "interested_tier": tier})
+             for lid, tier in (("L1", "pass_investor"), ("L2", "pass_investor"), ("L3", "pass_community"))]
+    port = StubPort(leads)
+    ctx = await boot(env, port)
+    ctx.policies = {**ctx.policies, "ticket_types": TIERS}
+    async with env.pool.connection() as conn:
+        await loop._refresh_leads(ctx, conn)
+        await loop._eligibility(ctx, conn)
+        await loop._eligibility(ctx, conn)  # a second tick does not ask again
+        assert sorted(w[1:3] for w in port.writes if w[0] == "eligibility") == [
+            ("L1", "pass_investor"), ("L2", "pass_investor")]
+        assert await loop._tier(ctx, conn, "L1") == "pass_community"  # no answer yet: a no-approval tier
+        assert await loop._awaiting_eligibility(ctx, conn) == {"L1", "L2"}  # their offers wait for the answer
+        raw = lambda t, tier: {"raw": {"event_type": t, "payload": {"tier_id": tier}}}
+        await db.insert_events(conn, [
+            Event(event_id="el1", lead_id="L1", type="eligibility", channel=None, text=None, sim_day=0, payload=raw("eligibility.approved", "pass_investor")),
+            Event(event_id="el2", lead_id="L2", type="eligibility", channel=None, text=None, sim_day=0, payload=raw("eligibility.rejected", "pass_investor"))])
+        assert await loop._tier(ctx, conn, "L1") == "pass_investor"
+        assert await loop._awaiting_eligibility(ctx, conn) == set()
+        await db.kv_set(conn, "eligibility_asked", {"L9": 0})
+        ctx.sim_day = 1
+        assert await loop._awaiting_eligibility(ctx, conn) == set()  # never answered: offers wait one day at most
+        assert await loop._tier(ctx, conn, "L2") == "pass_community"
+        assert await loop._tier(ctx, conn, "L3") == "pass_community"
+
+
+
+async def test_sold_out_tier_falls_back_to_another_tier(env):
+    from agent.sandbox.errors import error_for
+    sold = error_for(409, '{"error": {"code": "TIER_SOLD_OUT", "message": "no seats", "request_id": "r", "retryable": false}}')
+    port = StubPort([Lead(lead_id="L1", region="US", channels=["email"], persona={"interested_tier": "pass_founder"})],
+                    quote_errors=[sold])
+    ctx = await boot(env, port)
+    ctx.policies = {**ctx.policies, "ticket_types": [
+        {"ticket_type": "pass_community", "list_price": 169, "currency": "USD", "requires_approval": False},
+        {"ticket_type": "pass_founder", "list_price": 289, "currency": "USD", "requires_approval": False}]}
+    async with env.pool.connection() as conn:
+        await loop._refresh_leads(ctx, conn)
+        did = await db.new_decision(conn, "L1", 0, policy.Decision(action_type="offer", channel="email", goal="offer",
+                                                                   values={}, predicted={}))
+        q = await loop._new_quote(ctx, conn, "L1", did)
+    quotes = port.sent_to("L1", "quote")
+    assert len(quotes) == 2 and quotes[1][2].endswith("|alt")
+    assert q is not None and q.ticket_type == "pass_community"

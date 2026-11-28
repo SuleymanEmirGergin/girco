@@ -17,7 +17,7 @@ from psycopg.types.json import Jsonb
 from agent import db
 from agent.config import Settings
 from agent.contracts import (
-    Event, ProposedAction, SandboxForbidden, SandboxPort, SandboxRetryable,
+    Event, ProposedAction, SandboxFatal, SandboxForbidden, SandboxPort, SandboxRetryable,
     SandboxUnprocessable, Signal,
 )
 from agent.executor import call_result, dispatch, record_pending
@@ -80,10 +80,70 @@ def _list_price_mean(policies: dict) -> float:
     return sum(prices) / len(prices) if prices else 1.0
 
 
-def _ticket_type(policies: dict) -> str:
-    # shortcut: always the first (cheapest listed) ticket type; pick by price_sens once VIP data exists
+def _ticket_type(policies: dict, interested: str | None = None) -> str:
+    """The lead's own interested tier when it needs no organizer approval, else the first listed one."""
+    # shortcut: the default is the first listed type (the adapter puts no-approval, cheapest first)
     types = policies.get("ticket_types") or [{"ticket_type": "general"}]
-    return types[0]["ticket_type"]
+    own = [t for t in types if t["ticket_type"] == interested and not t.get("requires_approval")]
+    return (own or types)[0]["ticket_type"]
+
+
+async def _tier(ctx: "Ctx", conn, lead_id: str) -> str:
+    row = await (await conn.execute("select persona->>'interested_tier' from leads where lead_id = %s",
+                                    (lead_id,))).fetchone()
+    want = row[0] if row else None
+    if want and await _eligible(conn, lead_id, want):
+        return want  # the organizer approved this approval-required tier for this lead
+    return _ticket_type(ctx.policies, want)
+
+
+async def _eligible(conn, lead_id: str, tier: str) -> bool:
+    row = await (await conn.execute(
+        "select payload->'raw'->>'event_type' from events where lead_id = %s and type = 'eligibility'"
+        " and coalesce(payload->'raw'->'payload'->>'tier_id', payload->'raw'->'data'->>'tier_id') = %s"
+        " order by created_at desc limit 1", (lead_id, tier))).fetchone()
+    return bool(row) and row[0] == "eligibility.approved"
+
+
+async def _eligibility(ctx: "Ctx", conn) -> None:
+    """Once per lead that wants an approval-required tier (Student, Investor): ask the organizer. The answer arrives
+    as eligibility.approved/rejected a few seconds later; until then, or if rejected, _tier offers a no-approval tier."""
+    need = [t["ticket_type"] for t in ctx.policies.get("ticket_types", []) if t.get("requires_approval")]
+    if not need:
+        return
+    asked = _asked(await db.kv_get(conn, "eligibility_asked", {}))  # lead_id -> sim_day asked
+    rows = [r for r in await (await conn.execute(
+        "select lead_id, persona->>'interested_tier' from leads where persona->>'interested_tier' = any(%s)"
+        " and status <> all(%s) and owner = 'agent'", (need, sorted(CLOSED_STATUSES)))).fetchall()
+        if r[0] not in asked]
+    sem = asyncio.Semaphore(ctx.settings.CONCURRENCY)
+
+    async def ask(lead_id: str, tier: str) -> None:
+        async with sem:
+            try:
+                await ctx.port.request_eligibility(lead_id, tier, idem_key(lead_id, f"eligibility:{tier}", 0))
+            except SandboxRetryable:
+                return  # asked again next tick, with the same key
+            except Exception as e:  # 4xx: asking again would get the same answer
+                await db.incident(conn, lead_id, "eligibility_failed", {"tier": tier, "error": repr(e)[:500]})
+            asked[lead_id] = ctx.sim_day
+
+    await asyncio.gather(*(ask(lid, tier) for lid, tier in rows))
+    await db.kv_set(conn, "eligibility_asked", asked)
+
+
+def _asked(v) -> dict:
+    return dict.fromkeys(v, 0) if isinstance(v, list) else dict(v or {})  # an older list format: asked on day 0
+
+
+async def _awaiting_eligibility(ctx: "Ctx", conn) -> set[str]:
+    """Leads whose eligibility answer has not come yet: their offer waits (at most a day) so it can name their tier."""
+    asked = _asked(await db.kv_get(conn, "eligibility_asked", {}))
+    if not asked:
+        return set()
+    answered = {r[0] for r in await (await conn.execute(
+        "select distinct lead_id from events where type = 'eligibility' and lead_id = any(%s)", (list(asked),))).fetchall()}
+    return {lid for lid, day in asked.items() if lid not in answered and ctx.sim_day - int(day) < 1}
 
 
 async def _paused(ctx: Ctx, conn) -> bool:
@@ -132,7 +192,8 @@ async def run_forever(settings: Settings) -> None:
     from agent.sandbox.client import HttpSandbox
 
     pool = await db.pool(settings)
-    port = HttpSandbox(settings.SANDBOX_BASE_URL, settings.SANDBOX_API_KEY, settings.CONCURRENCY)
+    port = HttpSandbox(settings.SANDBOX_BASE_URL, settings.SANDBOX_API_KEY, settings.CONCURRENCY,
+                       settings.SANDBOX_EPOCH or None, settings.DAY_SECONDS, settings.APPLY_CAMPAIGNS)
     llm = LLM(settings, pool.connection)  # one instance per process: the cost cap's in-memory counter lives here
     try:
         ctx = await boot(settings, pool, port, llm)
@@ -171,6 +232,7 @@ async def tick(ctx: Ctx) -> TickStats:
             return st
         polled = await _step(conn, "poll_failed", _poll(ctx, conn, st))
         await _step(conn, "leads_failed", _refresh_leads(ctx, conn))
+        await _step(conn, "eligibility_failed", _eligibility(ctx, conn))
         got = await _step(conn, "events_failed", _process_events(ctx, conn))
         if polled is not FAILED and got is not FAILED:  # fail closed: never send on unapplied opt-outs
             yes_leads, blocked = got
@@ -193,7 +255,8 @@ async def _poll(ctx: Ctx, conn, st: TickStats) -> None:
     events, cursor = await ctx.port.poll_events(await db.kv_get(conn, "cursor"))
     st.events = len(await db.insert_events(conn, events))
     await db.kv_set(conn, "cursor", cursor)  # after the insert: a crash in between only re-polls duplicates
-    ctx.sim_day = max([ctx.sim_day, *(e.sim_day for e in events)])
+    # events alone cannot move the day: with every lead in its wait gap none arrive, and the agent would stall
+    ctx.sim_day = max([ctx.sim_day, await ctx.port.clock_day(), *(e.sim_day for e in events)])
     await db.kv_set(conn, "sim_day", ctx.sim_day)
 
 
@@ -251,6 +314,9 @@ def _call_event(message_id: int, lead_id: str, text: str, sim_day: int) -> Event
 async def _process_events(ctx: Ctx, conn) -> tuple[set[str], set[str]]:
     """Apply every unprocessed answer: sandbox events and call replies stored by the outbox (marked processed
     via messages.event_id). Returns (leads whose latest event answer is yes, leads whose answer failed to apply)."""
+    approved = {r[0] for r in await (await conn.execute(
+        "select distinct lead_id from events where processed_at is null and type = 'approval'"
+        " and lead_id is not null")).fetchall()}
     await conn.execute("update events set processed_at = now() where processed_at is null"
                        " and type not in ('reply', 'opt_out', 'lead_unlocked')")
     rows = await (await conn.execute(
@@ -290,7 +356,7 @@ async def _process_events(ctx: Ctx, conn) -> tuple[set[str], set[str]]:
     for e, s in zip(evs, sigs):  # chronological; call replies confirm only inside their own priced call
         if db.CALL_MESSAGE_KEY not in e.payload:
             last[e.lead_id] = s.intent
-    return {lid for lid, intent in last.items() if intent == "yes"}, blocked
+    return {lid for lid, intent in last.items() if intent == "yes"} | approved, blocked
 
 
 async def _mark_silence(ctx: Ctx, conn) -> None:
@@ -343,11 +409,17 @@ async def _send(ctx: Ctx, conn, a: ApprovedAction, request: dict, crm: bool = Tr
     return status
 
 
-async def _crm(ctx: Ctx, conn, a: ApprovedAction) -> None:
+async def _crm(ctx: Ctx, conn, a: ApprovedAction, detail: str = "") -> None:
     status = (await (await conn.execute("select status from leads where lead_id = %s", (a.lead_id,))).fetchone())[0]
-    note = f"day {ctx.sim_day}: {a.action_type} {a.goal}"
+    note = f"day {ctx.sim_day}: {a.action_type} via {a.channel or '-'} ({a.goal}), status {status}"
+    if a.quote:
+        note += f", quote {a.quote.quote_id} {a.quote.ticket_type}"
+    if detail:
+        note += f" | {detail}"
+    kind = "call_summary" if a.action_type == "call" else "touchpoint"
     try:
-        await ctx.port.upsert_crm(a.lead_id, status, note, a.quote.quote_id if a.quote else None, f"{a.idem_key}|crm")
+        await ctx.port.upsert_crm(a.lead_id, status, note, a.quote.quote_id if a.quote else None, f"{a.idem_key}|crm",
+                                  kind)
         synced = True
     except Exception as e:
         # shortcut: a failed CRM sync is not retried (the note stays unsynced); move it into the outbox if it matters
@@ -366,7 +438,15 @@ async def _new_quote(ctx: Ctx, conn, lead_id: str, decision_id: int):
     try:
         for wait in (*QUOTE_BACKOFF_S, None):
             try:
-                q = await ctx.port.create_quote(lead_id, _ticket_type(ctx.policies), key)
+                tier = await _tier(ctx, conn, lead_id)
+                try:
+                    q = await ctx.port.create_quote(lead_id, tier, key)
+                except SandboxFatal as e:  # sold out or not eligible: offer the cheapest other no-approval tier
+                    alt = [t["ticket_type"] for t in ctx.policies.get("ticket_types", [])
+                           if t["ticket_type"] != tier and not t.get("requires_approval")]
+                    if getattr(e, "code", None) not in ("TIER_SOLD_OUT", "ELIGIBILITY_NOT_MET") or not alt:
+                        raise
+                    q = await ctx.port.create_quote(lead_id, alt[0], f"{key}|alt")
                 break
             except SandboxRetryable:
                 if wait is None:
@@ -401,7 +481,7 @@ async def _text(ctx: Ctx, lead_ctx: dict, goal: str, action_type: str, channel: 
     """write -> check_text -> lint, one rewrite, then the approved template (which is never linted)."""
     fb = _fb(goal, action_type, channel, pick_lang(lead_ctx, lang))
     for _ in range(2):
-        text = await write_message(ctx.llm, goal, action_type, lead_ctx, channel, lang)
+        text = await write_message(ctx.llm, goal, action_type, lead_ctx, channel, lang, ctx.policies.get("facts", ""))
         if text == fb:
             return fb
         if check_text(text) is None and (await lint_text(ctx.llm, text, ctx.policies))[0]:
@@ -410,7 +490,7 @@ async def _text(ctx: Ctx, lead_ctx: dict, goal: str, action_type: str, channel: 
 
 
 async def _message(ctx: Ctx, conn, lead_id: str, d: Decision) -> str:
-    ticket = _ticket_type(ctx.policies) if d.action_type == "offer" else None
+    ticket = await _tier(ctx, conn, lead_id) if d.action_type == "offer" else None
     did = await db.new_decision(conn, lead_id, ctx.sim_day, d, ticket_type=ticket)
     if d.action_type == "offer" and await _new_quote(ctx, conn, lead_id, did) is None:
         return "denied"
@@ -428,13 +508,20 @@ async def _message(ctx: Ctx, conn, lead_id: str, d: Decision) -> str:
 
 
 async def _confirm(ctx: Ctx, conn, lead_id: str, **override) -> str:
+    q = await db.latest_quote(conn, lead_id)
+    if q is None or not await db.approval_for(conn, lead_id, q[0].quote_id):
+        # the server answers 422 (and we would freeze the lead) without its recorded approval; it arrives as a
+        # customer.approval_recorded event, which puts the lead back into this path on a later tick
+        return "awaiting_approval"
+    override.pop("last_inbound", None)  # the recorded approval is the yes (gate_context), not our reading of it
     d = Decision(action_type="confirm_order", channel=None, goal="yes", values={}, predicted={})
     did = await db.new_decision(conn, lead_id, ctx.sim_day, d)
     a = await _gate(ctx, conn, ProposedAction(lead_id=lead_id, action_type="confirm_order", channel=None, goal="yes",
                                               ticket_type=None, source="agent", text=None, decision_id=did), **override)
     if a is None:
         return "denied"
-    return await _send(ctx, conn, a, {"lead_id": lead_id, "quote_id": a.quote.quote_id, "yes_event_id": a.yes_event_id})
+    return await _send(ctx, conn, a, {"lead_id": lead_id, "quote_id": a.quote.quote_id, "yes_event_id": a.yes_event_id,
+                                      "approval_id": a.approval_id})
 
 
 async def _call_reply(ctx: Ctx, conn, lead_id: str, decision_id: int, lang: str) -> dict | None:
@@ -474,7 +561,7 @@ async def _call(ctx: Ctx, conn, lead_id: str, d: Decision) -> str:
     call_id, transcript, last_in, last_in_turn, priced_turn = None, [], None, -1, None
     status, first_a, last_a = "done", None, None
     for turn in range(MAX_CALL_TURNS):
-        step = await call_step(ctx.llm, transcript, lead_ctx, lang)
+        step = await call_step(ctx.llm, transcript, lead_ctx, lang, ctx.policies.get("facts", ""))
         if check_text(step.utterance):
             step = closing
         wants_price = step.propose == "quote" or PRICE_PLACEHOLDER in step.utterance
@@ -530,7 +617,8 @@ async def _call(ctx: Ctx, conn, lead_id: str, d: Decision) -> str:
                 status = await _confirm(ctx, conn, lead_id, last_inbound=last_in)
             break
     if last_a is not None and last_a is not first_a:  # CRM on the first and the last turn only
-        await _crm(ctx, conn, last_a)
+        said = " / ".join(f"{t['role']}: {t['text']}" for t in transcript[-6:] if t.get("text"))
+        await _crm(ctx, conn, last_a, said[:1500])
     return status
 
 
@@ -649,6 +737,7 @@ async def _act(ctx: Ctx, conn, yes_leads: set[str], blocked: set[str], st: TickS
     busy = {r[0] for r in await (await conn.execute(
         "select distinct lead_id from decisions where status = 'pending'")).fetchall()}  # outbox owns these
     sem = asyncio.Semaphore(ctx.settings.CONCURRENCY)
+    waiting = await _awaiting_eligibility(ctx, conn)
     jobs = []
     for lead_id, (b, ls) in states.items():
         if ls.owner != "agent" or lead_id in busy or lead_id in blocked or ls.status in CLOSED_STATUSES:
@@ -661,6 +750,8 @@ async def _act(ctx: Ctx, conn, yes_leads: set[str], blocked: set[str], st: TickS
         except Exception as e:
             await db.incident(conn, lead_id, "choose_failed", {"error": repr(e)[:1000]})
             continue
+        if d.action_type == "offer" and lead_id in waiting:
+            continue  # the organizer answers within seconds; offering now would quote the wrong tier
         if d.action_type != "wait":
             jobs.append((lead_id, False, _on_lead(ctx, sem, lead_id, _call if d.channel == "voice" else _message, d)))
     results = await asyncio.gather(*(j for _, _, j in jobs), return_exceptions=True)
