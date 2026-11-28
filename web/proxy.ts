@@ -5,7 +5,7 @@ import type { NextRequest } from "next/server";
 // HTTP Basic Auth on every route; handoff writes commands, so no anonymous access.
 // No `config.matcher` on purpose: adding one would drop auth for server actions.
 const deny = () =>
-  new NextResponse("Authentication required", { status: 401, headers: { "WWW-Authenticate": 'Basic realm="GirCo"' } });
+  new NextResponse("Authentication required", { status: 401, headers: { "WWW-Authenticate": 'Basic realm="Homing"' } });
 
 export function proxy(req: NextRequest) {
   // Jury demo: no password, but read-only. Server actions are POST, so every write is refused here.

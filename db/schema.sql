@@ -1,4 +1,4 @@
--- GirCo schema. Frozen contract for all lanes. No foreign keys on purpose:
+-- Homing schema. Frozen contract for all lanes. No foreign keys on purpose:
 -- lanes and tests insert rows in any order; integrity rules live in the gate and executor.
 
 create table leads (

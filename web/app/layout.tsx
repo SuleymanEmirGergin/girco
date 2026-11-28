@@ -7,7 +7,7 @@ import { isReadonly } from "@/lib/env";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "GirCo",
+  title: "Homing",
   description: "Bilet satış ajanı için operatör konsolu",
 };
 
@@ -18,8 +18,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <div className="mx-auto max-w-[1440px] px-8">
           <header className="flex h-[68px] items-center gap-7">
             <Link href="/" className="flex items-center gap-2.5 text-[19px] font-bold tracking-[-0.45px]">
-              <span className="grid h-[30px] w-[30px] place-items-center rounded-[9px] bg-ink text-[15px] text-accent">G</span>
-              GirCo
+              {/* plain img: next/image would 401 behind Basic Auth */}
+              <img src="/brand/homing-icon.svg" alt="" width={30} height={30} className="h-[30px] w-[30px] rounded-[9px]" />
+              Homing
             </Link>
             <NavPills />
             <div className="ml-auto flex items-center gap-2">

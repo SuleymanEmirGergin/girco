@@ -1,4 +1,4 @@
-# GirCo Dijital İkizli Satış Agent'ı Uygulama Planı
+# Homing Dijital İkizli Satış Agent'ı Uygulama Planı
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -37,7 +37,7 @@
 ## Dosya yapısı
 
 ```
-D:\Dev\GirCo\
+D:\Dev\Homing\
   pyproject.toml            # Python bağımlılıkları, pytest ayarı
   docker-compose.yml        # postgres, agent, web, fake (profile: fake)
   Dockerfile.agent  Dockerfile.fake

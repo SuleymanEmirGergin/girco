@@ -1,1 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="#0a0c0d"/><text x="16" y="23" font-family="monospace" font-size="20" font-weight="700" text-anchor="middle" fill="#ffb020">G</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="15" fill="#0B0B0C"/>
+  <g transform="translate(5 17) scale(0.415)" fill="none" stroke="#F5F5F2" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Homing: a pigeon flies its arc from abroad (small dot) home to Istanbul (yellow dot) -->
+  <circle cx="8" cy="64" r="4.5" fill="#F5F5F2" stroke="none"/>
+  <!-- flight path that becomes the bird's belly -->
+  <path d="M10 60C24 44 46 42 62 50C72 55 80 58 88 52C96 46 98 36 102 32C104 30 106 30 108 31"/>
+  <!-- back of the body and head -->
+  <path d="M62 50C70 46 76 36 80 30C84 25 90 23 95 25C98 26 100 28 102 30"/>
+  <!-- wing -->
+  <path d="M80 30C76 22 64 16 56 6C52 10 51 20 56 28C60 34 66 38 72 40"/>
+  <path d="M58 28C62 30 66 31 70 31"/>
+  <circle cx="121" cy="30" r="7" fill="#FFE45C" stroke="none"/>
+</g>
+</svg>

@@ -1,0 +1,14 @@
+Mode: built-in image generation tool
+Reference: homing-2.png
+
+homing-pigeon-1.png
+Use case: logo-brand. Create one square standalone Homing logo concept, using the supplied homing-2.png as style reference. Keep its soft rounded geometric feel and bold soft rounded sans wordmark, generous whitespace, symbol above wordmark. Exact lowercase text: "homing" (h-o-m-i-n-g), no other text. Solid off-white #F5F5F2 background, ink #0B0B0C shapes and yellow #FFE45C only. Strictly flat colors, no gradients, texture, shadows, mockup, realistic bird, people, flags. Minimal geometric symbol with soft rounded strokes. The doubled arc's leading end subtly becomes a minimal abstract pigeon wing/bird silhouette gliding onto the yellow dot representing home. Retain the twin sweeping arcs as the main identity, with a subtly birdlike leading end near the destination.
+
+homing-pigeon-2.png
+Use case: logo-brand. Create one square standalone Homing logo concept, using the supplied homing-2.png as style reference. Keep its soft rounded geometric feel and bold soft rounded sans wordmark, generous whitespace, symbol above wordmark. Exact lowercase text: "homing" (h-o-m-i-n-g), no other text. Solid off-white #F5F5F2 background, ink #0B0B0C shapes and yellow #FFE45C only. Strictly flat colors, no gradients, texture, shadows, mockup, realistic bird, people, flags. Minimal geometric symbol with soft rounded strokes. A single continuous soft ink line forms an abstract pigeon in flight whose tail traces a sweeping arc; a yellow dot serves as the destination. The pigeon should be minimal and geometric, drawn as one flowing rounded line.
+
+homing-pigeon-3.png
+Use case: logo-brand. Create one square standalone Homing logo concept, using the supplied homing-2.png as style reference. Keep its soft rounded geometric feel and bold soft rounded sans wordmark, generous whitespace, symbol above wordmark. Exact lowercase text: "homing" (h-o-m-i-n-g), no other text. Solid off-white #F5F5F2 background, ink #0B0B0C shapes and yellow #FFE45C only. Strictly flat colors, no gradients, texture, shadows, mockup, realistic bird, people, flags. Minimal geometric symbol with soft rounded strokes. The yellow dot is home, with a tiny rounded wing shape made of exactly two curved ink strokes (twin) curving into it, like a bird landing. Very minimal, compact symbol, two soft curves and one yellow circle.
+
+Final refinement applied to each:
+Keep the exact logo geometry, composition, and correctly spelled lowercase homing wordmark of this image. Change only fills: entire canvas must be fully opaque solid off-white #F5F5F2, all ink shapes solid #0B0B0C, yellow circle solid #FFE45C. Eliminate ALL gradients, mottling, shading, noise, texture and transparency. Clean flat logo artwork with uniform color inside each shape. Do not add or remove elements.

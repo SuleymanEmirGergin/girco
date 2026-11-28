@@ -1,0 +1,8 @@
+Mode: built-in image_gen
+Source: homing-logo.png
+
+homing-symbol.png
+Use case: precise-object-edit. Edit target: attached final homing logo. Create square symbol-only brand asset. Remove the entire homing wordmark and center the remaining COMPLETE symbol horizontally and vertically on solid off-white #F5F5F2. Preserve EXACT same pigeon line drawing, geometry, curved flight arc, small round ink start dot at left end of arc, and yellow dot in front of beak. Preserve their relative positions, proportions, stroke weights and style, with ink #0B0B0C and yellow #FFE45C. Only remove text and reposition the whole intact symbol as one unit to center. No redesign, no additional elements, no text. Output one PNG.
+
+homing-icon.png
+Use case: precise-object-edit. Edit target: attached final homing logo. Create square app icon, no text. Preserve EXACT same pigeon line drawing, curved flight arc, small circular start dot at left end of arc, and yellow dot in front of beak; lock geometry, relative positions, proportions, stroke weights and style. Remove entire homing wordmark. Recolor all ink symbol strokes and small start dot to off-white #F5F5F2, retain yellow dot #FFE45C. Center the complete intact symbol as one unit on flat ink #0B0B0C rounded square with comfortable equal padding. Rounded square fills canvas with transparent outer corners. No shadows, no gradients, no extra elements, no text, no redesign. Output one PNG.

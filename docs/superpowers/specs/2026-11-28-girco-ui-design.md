@@ -1,4 +1,4 @@
-# GirCo arayüz tasarımı ve kalan iş planı
+# Homing arayüz tasarımı ve kalan iş planı
 
 Tarih: 28.11.2026, 20:20. Bu belge CRM/Panel arayüzünün yeni tasarımını ve teslime kadar kalan bütün işin dalga planını tanımlar. Kaynak taslaklar: `docs/design/home-mockup.html` (ana ekran) ve `docs/design/diaspora-3d.html` (B stili).
 

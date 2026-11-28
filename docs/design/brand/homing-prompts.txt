@@ -1,0 +1,8 @@
+Mode: built-in image generation tool
+Reference: sila-2.png
+
+homing-2.png
+Use case: logo-brand. Edit the supplied sila-2.png exact visual reference into a square homing brand logo. Preserve the same soft doubled arc geometry from the small left ink dot to the larger right yellow dot, same proportions and flat minimal style. Replace the word sila with exactly 'homing', spelled h-o-m-i-n-g, all lowercase, soft rounded geometric sans serif in ink #0B0B0C, centered beneath the same symbol. Solid off-white #F5F5F2 background; arcs and small dot ink #0B0B0C; large dot yellow #FFE45C. Balanced whitespace. No other text, gradients, texture, shadows or additional symbols.
+
+homing-3.png
+Use case: logo-brand. Create a square app icon using the supplied sila-2.png as the exact symbol reference. Preserve precisely the same soft doubled arc silhouette connecting a small left dot to a larger right dot, same relative dot sizes and arc curvature. Recolor the entire symbol, including BOTH arcs and BOTH dots, solid yellow #FFE45C. Center this symbol on a large ink #0B0B0C rounded square with balanced interior padding. Outside the rounded square use off-white #F5F5F2. Flat minimal style, crisp edges. Remove all lettering. Absolutely no text, gradients, texture, shadows, additional symbols or mockup.

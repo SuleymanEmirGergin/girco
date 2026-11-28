@@ -1,4 +1,4 @@
-# GirCo: Dijital ikizli satış agent'ı (Global Connect hackathon) tasarım ve plan
+# Homing: Dijital ikizli satış agent'ı (Global Connect hackathon) tasarım ve plan
 
 ## 1. Bağlam ve amaç
 Global Connect hackathon'unda organizatörün sandbox API'si üzerinden kurgusal bir İstanbul startup etkinliğinin biletini 1.000 sentetik Türk diaspora girişimcisine (550 ABD, 350 Avrupa/UK, 100 diğer) satan bir AI satış agent'ı kuruyoruz. Kanallar sesli görüşme (metin transkripti, TTS yok), WhatsApp ve e-posta. Müşteri bağlamı üç kanalda ortak.
@@ -45,7 +45,7 @@ Ana iş bilet satmak. Üstüne jüriyi etkileyecek ve diğer takımlardan ayrı�
 ## 6. Mimari (Fable 5.2 tasarımı)
 Tek Python asyncio worker, tek Postgres, tek Next.js uygulaması. Kuyruk Postgres'in kendisi, ayrıca Redis yok. Arayüz Postgres'i doğrudan okuyor.
 
-| Modül (`D:\Dev\GirCo\` altında) | Görev |
+| Modül (`D:\Dev\Homing\` altında) | Görev |
 |---|---|
 | `agent/contracts.py` | Pydantic domain tipleri (`Lead`, `Event`, `Action`, `Quote`, `Signal`) ve `SandboxPort` arayüzü |
 | `agent/sandbox/client.py` | Endpoint yollarının ve JSON şekillerinin yaşadığı tek yer. Rate limit, retry, Idempotency-Key başlığı. Doküman gelince yalnızca bu dosya değişir |
