@@ -92,6 +92,13 @@ _T = {
                        "There is an option within the budget you mentioned that we had not shown you: {tier}, "
                        "currently {{price}}. If you would like to go ahead, replying 'yes' is enough. If not, there "
                        "is no need to answer and we will not write about this again."),
+    "budget_answer": ("Merhaba, bütçenizle ilgili yazdığınızı dikkate aldık. Size daha önce göstermediğimiz, daha "
+                      "uygun bir seçeneğimiz var: {tier}, güncel fiyatı {{price}}. İsterseniz 'evet' yazmanız "
+                      "yeterli. Karar sizin; yanıt vermenize gerek yok, bu konuda tekrar yazmayacağız.",
+                      "Hi, we have taken on board what you wrote about your budget. There is a more affordable "
+                      "option we had not shown you: {tier}, currently {{price}}. If you would like to go ahead, "
+                      "replying 'yes' is enough. The decision is yours; there is no need to answer and we will not "
+                      "write about this again."),
 }
 _Q = {
     "motivation": ("Etkinlikten en çok ne bekliyorsunuz?", "What do you hope to get out of the event?"),
@@ -108,7 +115,7 @@ def _kind(goal: str) -> str:
     if goal in ATTRS:
         return "ask"
     if goal in ("human", "confirm", "call_handoff", "fast_reply", "fast_reply:price", "fast_reply:budget",
-                "fast_reply:budget_none", "trust_nudge", "budget_winback"):
+                "fast_reply:budget_none", "trust_nudge", "budget_winback", "budget_answer"):
         return goal
     if goal == "offer" or goal in ATTRS["motivation"]:  # offer angle
         return "offer"

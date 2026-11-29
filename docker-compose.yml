@@ -59,6 +59,7 @@ services:
       FAST_REPLY: ${FAST_REPLY:-false}
       EVAL_SNAPSHOTS: ${EVAL_SNAPSHOTS:-false}
       BUDGET_TIER: ${BUDGET_TIER:-false}
+      BUDGET_ALL: ${BUDGET_ALL:-false}
       TRUST_NUDGE: ${TRUST_NUDGE:-false}
       BUDGET_WINBACK: ${BUDGET_WINBACK:-false}
       BILINGUAL_MODE: ${BILINGUAL_MODE:-false}

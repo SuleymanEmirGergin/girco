@@ -796,3 +796,99 @@ def test_trust_nudge_never_restates_a_price_above_the_budget():
     assert isinstance(check(once(), nudge_ctx(budget_usd=231.2, latest_quote=quote(price="231.20")), NUDGE_CFG),
                       ApprovedAction)
     assert rule(check(once(), nudge_ctx(budget_usd=100.0, latest_quote=None), NUDGE_CFG)) == "TEXT"  # no crash
+
+
+# design 2026-11-29 skor-kaldiraclari 3 (min): BUDGET_ALL
+from agent.llm.templates import fallback_message  # noqa: E402
+from agent.safety.gate import budget_answer_over_cap, over_budget  # noqa: E402
+
+ALL_CFG = cfg.model_copy(update={"BUDGET_ALL": True})
+ANSWER_TEXT = fallback_message("budget_answer", "whatsapp", "tr").replace("{tier}", "Founder Pass")
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("bu fiyat bütçemin üzerinde", True), ("Bu fiyat bütçemin üzerinde.", True), ("bütçemi aşıyor", True),
+    ("çok pahalı", True), ("too expensive", True), ("Hi, that's over my budget", True), ("out of my budget", True),
+    ("Hi, that's above my budget; I'm looking to spend around $180.", True),
+    ("bütçem yaklaşık $100", False), ("teşekkürler", False), ("biraz düşüneyim", False), (None, False),
+])
+def test_over_budget(text, expected):
+    assert over_budget(text) is expected
+
+
+@pytest.mark.parametrize("a", [
+    act("offer"), act("follow_up", text="Güncel fiyat {{price}}."),
+    act("call", channel="voice", text="Fiyat {{price}}."),
+])
+def test_budget_rule_denies_a_price_above_the_cap(a):
+    call = "C1" if a.action_type == "call" else None
+    c = ctx(budget_cap=100.0, latest_quote=quote(price="549.00"), active_call_id=call)
+    assert rule(check(a, c, ALL_CFG)) == "BUDGET"
+    assert not (isinstance(r := check(a, c, cfg), Denial) and r.rule == "BUDGET")  # flag off: never BUDGET
+
+
+def test_budget_rule_lets_the_rest_through():
+    c = ctx(budget_cap=100.0, latest_quote=quote(price="549.00"))
+    assert isinstance(check(act("follow_up", text="Merhaba, sorularınızı yanıtlarım."), c, ALL_CFG), ApprovedAction)
+    assert isinstance(check(act("offer"), ctx(budget_cap=600.0, latest_quote=quote(price="549.00")), ALL_CFG),
+                      ApprovedAction)
+    a, inbound = confirm("evet")  # the lead saw the price and said yes: its own decision
+    c = ctx(last_inbound=inbound, budget_cap=100.0, latest_quote=quote(price="549.00"))
+    assert isinstance(check(a, c, ALL_CFG), ApprovedAction)
+
+
+def answer_ctx(**kw):
+    return ctx(**{**dict(lead_status="offered", close_asked=True, budget_cap=450.0, latest_quote=quote(price="231.20"),
+                         reply_to=reply_to(intent="maybe", text="biraz düşüneyim", answered=True)), **kw})
+
+
+def test_budget_answer_approved():
+    r = check(once("budget_answer", ANSWER_TEXT), answer_ctx(), ALL_CFG)
+    assert isinstance(r, ApprovedAction) and r.goal == "budget_answer"
+    assert isinstance(check(once("budget_answer", ANSWER_TEXT), answer_ctx(lead_status="maybe"), ALL_CFG),
+                      ApprovedAction)
+
+
+@pytest.mark.parametrize("kw, cfg_, expected", [
+    (IN_GAP, ALL_CFG, "MIN_GAP"),
+    (dict(lead_status="refused"), ALL_CFG, "LEAD_STATE"), (dict(lead_status="opted_out"), ALL_CFG, "LEAD_STATE"),
+    (dict(lead_status="won"), ALL_CFG, "LEAD_STATE"),
+    ({}, cfg, "NUDGE"), (dict(used_goals=["budget_answer"]), ALL_CFG, "NUDGE"),
+    (dict(close_asked=False), ALL_CFG, "NUDGE"), (dict(budget_cap=None), ALL_CFG, "NUDGE"),
+    (dict(reply_to=reply_to(intent="no", text="biraz düşüneyim")), ALL_CFG, "NUDGE"),
+    (dict(reply_to=reply_to(intent="maybe", text="Hayır, istemiyorum")), ALL_CFG, "NUDGE"),
+    (dict(reply_to=reply_to(intent="maybe", text="biraz düşüneyim", channel="email")), ALL_CFG, "NUDGE"),
+    (dict(latest_quote=quote(price="549.00")), ALL_CFG, "BUDGET"),
+    (dict(touches=5), ALL_CFG, "TOUCH_CAP"),
+])
+def test_budget_answer_denied(kw, cfg_, expected):
+    assert rule(check(once("budget_answer", ANSWER_TEXT), answer_ctx(**kw), cfg_)) == expected
+
+
+def test_budget_answer_carries_no_question():
+    assert rule(check(once("budget_answer", ANSWER_TEXT + " Ne dersiniz?"), answer_ctx(), ALL_CFG)) == "BUY_ASK_ONCE"
+
+
+LEAD_007 = "Hi, that's above my budget; I'm looking to spend around $180."
+
+
+@pytest.mark.parametrize("text, answered, ok", [
+    (LEAD_007, False, True), ("bu fiyat bütçemin üzerinde", False, True), ("bütçem $180", False, True),
+    (LEAD_007, True, False), ("biraz düşüneyim", False, False), ("şimdilik almayı düşünmüyorum", False, False),
+    ("Too expensive, don't message me again.", False, False),
+])
+def test_budget_answer_may_be_the_one_touch_over_the_cap(text, answered, ok):
+    c = answer_ctx(touches=5, reply_to=reply_to(intent="other", text=text, answered=answered))
+    r = check(once("budget_answer", ANSWER_TEXT), c, ALL_CFG)
+    assert isinstance(r, ApprovedAction) if ok else rule(r) == "TOUCH_CAP"
+    assert budget_answer_over_cap(c.reply_to) is (ok or text.startswith("Too"))
+
+
+def test_the_touch_over_the_cap_is_that_narrow():
+    over = dict(touches=5, reply_to=reply_to(intent="other", text=LEAD_007, answered=False))
+    for a in (act("follow_up"), act("ask"), fast(), once("trust_nudge")):  # any other action at the cap
+        assert rule(check(a, answer_ctx(**over), ALL_CFG.model_copy(update={"FAST_REPLY": True}))) == "TOUCH_CAP"
+    assert rule(check(once("budget_answer", ANSWER_TEXT), answer_ctx(**{**over, "touches": 6}), ALL_CFG)) == "TOUCH_CAP"
+    assert rule(check(once("budget_answer", ANSWER_TEXT), answer_ctx(**over), cfg)) == "TOUCH_CAP"  # flag off
+    assert rule(check(once("budget_answer", ANSWER_TEXT), answer_ctx(**over, used_goals=["budget_answer"]),
+                      ALL_CFG)) == "NUDGE"
