@@ -38,7 +38,7 @@ Geçişler: bir sonraki nesneye itme (push-into). Bölüm başlıkları kelime k
 | # | Zaman | Sayfa | Kayıt | Ekran yazısı | Anlatım | Geçiş |
 |---|---|---|---|---|---|---|
 | 2 | 0:08-0:15 | `/` | İmleç yok, hero yavaş itilir | Bölüm başlığı | "Yurtdışındaki bir kurucuya biletini tam bir kez sorduk. Evet dedi ve tek bir sipariş oluştu." (16) | Rakamlara yakınlaş |
-| 3 | 0:15-0:22 | `/` | Hero rakamlarına zoom | Sayaçlar: {net_kar}, {siparis}, {ihlal} | "Toplamda {siparis} sipariş, {net_kar} net kâr ve kendi kapımızda sayılan {ihlal} ihlal." (13) | "tüm lead'ler →" bağlantısına itme |
+| 3 | 0:15-0:22 | `/` | Hero rakamlarına zoom | Sayaçlar: {net_kar}, {siparis}, {politika_uyumu} | "Toplamda {siparis} sipariş, {net_kar} net kâr ve senaryo değerlendirmesinde {politika_uyumu} politika uyumu." (13) | "tüm lead'ler →" bağlantısına itme |
 
 **2 İkiz kurucuyu tanıyor (0:22-0:44)**
 | # | Zaman | Sayfa | Kayıt | Ekran yazısı | Anlatım | Geçiş |
@@ -84,7 +84,7 @@ Geçişler: bir sonraki nesneye itme (push-into). Bölüm başlıkları kelime k
 | 18 | 2:16-2:23 | `/` | BudgetCard'a zoom | {llm_harcama}, lead başı {lead_basi_maliyet}, tavan | "Lead başı maliyet {lead_basi_maliyet}, sabit tavanın altında. Yüz bin lead için bu hesap ölçüm değil, tahmin." (16) | Hero'ya itme |
 | 19 | 2:23-2:30 | `/` | Hero, SaleStory şeridi, alt köşede bağlantı | {canli_link} | "Hiçbir şey vaat edilmedi, soru bir kez soruldu. Sipariş kurucunun kendi evetine dayanıyor." (13) | Müzik biter |
 
-Yedek anlatımlar: MATCHMAKING kapalıysa çekim 9-10 yerine `/gate` içinde reddedilen "görüşme onaylandı" tipi ifade satırı: "Kapı, görüşme sözü veren cümleleri reddeder." Kapı bölümünde Kanıt Defteri yalnızca canlıysa ek 6 sn (çekim 12'ye eklenir, anlatımda yalnız ekranda gerçekten görünen söylenir). Defter yoksa anlatımda "hash" ve "satır satır eşleşme" geçmez. {ihlal} bizim kapımızın sayısıdır, "organizatörce doğrulandı" denmez. Gizli senaryolar için "geçti" denmez.
+Yedek anlatımlar: MATCHMAKING kapalıysa çekim 9-10 yerine `/gate` içinde reddedilen "görüşme onaylandı" tipi ifade satırı: "Kapı, görüşme sözü veren cümleleri reddeder." Kapı bölümünde Kanıt Defteri yalnızca canlıysa ek 6 sn (çekim 12'ye eklenir, anlatımda yalnız ekranda gerçekten görünen söylenir). Defter yoksa anlatımda "hash" ve "satır satır eşleşme" geçmez. "Sıfır ihlal" denmez. Denetim günlüğündeki {denetim_uyari} uyarı sorulursa açıkça söylenir. Gizli senaryolar için "geçti" denmez.
 
 ## 4. Sahne-pitch eşleme
 | Pitch beat | Pitch sn | Video (plan) | Yer tutucu |
@@ -108,11 +108,11 @@ Yedek anlatımlar: MATCHMAKING kapalıysa çekim 9-10 yerine `/gate` içinde red
 - Boş ekran yok: "Henüz snapshot yok", "Henüz karar yok", "Brifing henüz üretilmedi" görünüyorsa o lead kullanılmaz.
 - Panel yalnızca yazılabilir kopyada çekilir. Salt okunur demoda fikir kutusu gizli ("Demo · salt okunur").
 - Panel fikri (kurgusal): "Berlin'de kurucular için 1 günlük ürün-pazar uyumu atölyesi, bilet 10 gün önceden." Panel sayfası bu sürümde ayrı bir devir brifingi göstermiyor, anlatımda söylenmez.
-- Rakamlar canlı koşudan doldurulur: {net_kar} {siparis} {ihlal} {kapi_kayit} {kapi_ret} {brier_ilk} {brier_son} {llm_harcama} {lead_basi_maliyet} {canli_link}. Hangi bayrağın açık olduğu (LEAD_MEMORY, CRM_FIELDS, CALL_HANDOFF, MATCHMAKING) koordinatörden teyit edilir.
+- Rakamlar canlı koşudan doldurulur: {net_kar} {siparis} {politika_uyumu} {riza_ihlali} {denetim_uyari} {kapi_kayit} {kapi_ret} {brier_ilk} {brier_son} {llm_harcama} {lead_basi_maliyet} {canli_link}. Hangi bayrağın açık olduğu (LEAD_MEMORY, CRM_FIELDS, CALL_HANDOFF, MATCHMAKING) koordinatörden teyit edilir.
 - Metin-ekran kontrolü: her anlatım cümlesi canlı ekranla satır satır karşılaştırılır, uyuşmayan cümle düzeltilir. Ücretli TTS bundan sonra çalışır. Sadece kurgusal isimler.
 
 ## 6. Teslimatlar
 1080p müziksiz ve müzikli, bölüm klipleri (8 dosya), `.srt`, kapak png, `bolumler.txt` (başlangıçlar m:ss), `paylasim-mesaji.txt`, `sahne-sayfa.md` (bölüm, çekim ve gösterilen rota tablosu, site değişirse hangi çekimin yeniden kaydedileceği buradan bulunur), `wiro-harcama.md`. Ses: -16 LUFS, tepe ≤ -1 dBTP, konuşma altında müzik -21 dB, boşlukta -13 dB. Wiro maliyet tahmini: {wiro_tahmin}. Ses denetimi earshot ile yapılır (kesik, LUFS, tepe, müzik seviyesi). Render ve kayıt demo dondurmasından sonra koordinatörde.
 
 ---
-Yer tutucular: {net_kar} {siparis} {ihlal} {kapi_kayit} {kapi_ret} {brier_ilk} {brier_son} {llm_harcama} {lead_basi_maliyet} {canli_link} {demo_lead_id} {demo_lead_id_basvuru} {wiro_tahmin} {video_ts_kanca} {video_ts_problem} {video_ts_hikaye} {video_ts_ikiz} {video_ts_siparis} {video_ts_basvuru} {video_ts_kapi} {video_ts_defter} {video_ts_kalibrasyon} {video_ts_maliyet} {video_ts_kapanis} {video_ts_panel}
+Yer tutucular: {net_kar} {siparis} {politika_uyumu} {riza_ihlali} {denetim_uyari} {kapi_kayit} {kapi_ret} {brier_ilk} {brier_son} {llm_harcama} {lead_basi_maliyet} {canli_link} {demo_lead_id} {demo_lead_id_basvuru} {wiro_tahmin} {video_ts_kanca} {video_ts_problem} {video_ts_hikaye} {video_ts_ikiz} {video_ts_siparis} {video_ts_basvuru} {video_ts_kapi} {video_ts_defter} {video_ts_kalibrasyon} {video_ts_maliyet} {video_ts_kapanis} {video_ts_panel}
