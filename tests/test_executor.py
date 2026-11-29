@@ -174,6 +174,32 @@ async def test_stale_lead_state_is_never_sent(adb_conn, change):
     assert port.calls == []
 
 
+@pytest.mark.parametrize("status, goal, sent", [
+    ("refused", "budget_winback", True),
+    ("refused", "trust_nudge", False), ("refused", "follow_up", False),
+    ("opted_out", "budget_winback", False), ("frozen", "budget_winback", False), ("won", "budget_winback", False)])
+async def test_only_a_budget_winback_reaches_a_refused_lead(adb_conn, status, goal, sent):
+    a = await pending_msg(adb_conn, text="Merhaba", action_type="follow_up")
+    await adb_conn.execute("update decisions set goal = %s", (goal,))
+    await adb_conn.execute("update leads set status = %s", (status,))
+    port = StubPort()
+    if sent:  # sent, and the lead reopened as offered in the same transaction
+        assert await executor.dispatch(adb_conn, port, a.decision_id) == "done" and len(port.calls) == 1
+        assert await one(adb_conn, "select status, touches from leads") == ("offered", 1)
+        return
+    assert await executor.dispatch(adb_conn, port, a.decision_id) == "denied" and port.calls == []
+    reason = (await one(adb_conn, "select deny_reason from decisions"))[0]
+    assert reason == f"stale_approval: lead is {status}"
+    assert await one(adb_conn, "select status, touches from leads") == (status, 0)
+
+
+async def test_a_winback_to_an_open_lead_keeps_its_status(adb_conn):
+    a = await pending_msg(adb_conn, text="Merhaba", action_type="follow_up")
+    await adb_conn.execute("update decisions set goal = 'budget_winback'")
+    assert await executor.dispatch(adb_conn, StubPort(), a.decision_id) == "done"
+    assert await one(adb_conn, "select status from leads") == ("new",)
+
+
 async def test_kill_file_keeps_row_pending(adb_conn, tmp_path, monkeypatch):
     a = await pending_msg(adb_conn)
     monkeypatch.chdir(tmp_path)

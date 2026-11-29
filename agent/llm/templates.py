@@ -84,6 +84,18 @@ _T = {
                                "bütçeye uyan bir bilet seçeneğimiz yok. Durum değişirse buradan yazabilirsiniz.",
                                "Hi, thanks for sharing your budget. To be honest, we have no ticket option within it "
                                "right now. Feel free to write here if that changes."),
+    "trust_nudge": ("Güzel sözleriniz için teşekkür ederiz. Sizin için geçerli bilet fiyatı {{price}}. Almak "
+                    "isterseniz 'evet' yazmanız yeterli.",
+                    "Thank you for the kind words. The ticket price that holds for you is {{price}}. If you would "
+                    "like to go ahead, replying 'yes' is enough."),
+    "budget_winback": ("Merhaba, kararınıza saygı duyuyoruz; yalnızca bir eksiğimizi düzeltmek için yazıyoruz. "
+                       "Belirttiğiniz bütçeye uyan bir seçeneğimiz var ve bunu size daha önce göstermedik: {tier}, "
+                       "güncel fiyatı {{price}}. Almak isterseniz 'evet' yazmanız yeterli. İstemezseniz yanıt "
+                       "vermenize gerek yok, bu konuda tekrar yazmayacağız.",
+                       "Hi, we respect your decision and are writing only to correct an omission on our side. "
+                       "There is an option within the budget you mentioned that we had not shown you: {tier}, "
+                       "currently {{price}}. If you would like to go ahead, replying 'yes' is enough. If not, there "
+                       "is no need to answer and we will not write about this again."),
 }
 _Q = {
     "motivation": ("Etkinlikten en çok ne bekliyorsunuz?", "What do you hope to get out of the event?"),
@@ -100,7 +112,7 @@ def _kind(goal: str) -> str:
     if goal in ATTRS:
         return "ask"
     if goal in ("human", "confirm", "call_handoff", "fast_reply", "fast_reply:price", "fast_reply:budget",
-                "fast_reply:budget_none"):
+                "fast_reply:budget_none", "trust_nudge", "budget_winback"):
         return goal
     if goal == "offer" or goal in ATTRS["motivation"]:  # offer angle
         return "offer"

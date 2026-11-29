@@ -3,10 +3,11 @@ import psycopg
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
+from agent import memory
 from agent.config import Settings
 from agent.contracts import Event, Lead, Quote, Signal
 from agent.safety import gatelog
-from agent.safety.gate import CLOSED_STATES, GateContext
+from agent.safety.gate import CLOSED_STATES, ONCE_GOALS, GateContext
 from agent.twin.beliefs import Belief, entropy, from_json, prior_for, to_json
 from agent.twin.policy import Decision, LeadState
 from agent.twin.response_model import brier
@@ -124,11 +125,22 @@ async def gate_context(conn, lead_id: str, sim_day: int, kill: bool) -> GateCont
         (lead_id,))).fetchone()
     if appr:  # the server recorded the customer's explicit yes to this very quote: that is the yes the order rides on
         inbound = {"event_id": appr[0], "intent": "yes", "intent_confidence": 1.0, "text": "", "received_at": appr[2]}
+    used = [r[0] for r in await (await conn.execute(  # the decision being gated has no status yet: not counted
+        "select distinct goal from decisions where lead_id = %s and goal = any(%s) and status is not null",
+        (lead_id, list(ONCE_GOALS)))).fetchall()]
     return GateContext(lead_status=lead[0], owner=lead[1], consents=consents, touches=lead[2], last_touch_day=lead[3],
                        close_asked=lead[4], sim_day=sim_day, order_exists=order is not None, latest_quote=quote,
                        last_inbound=inbound, kill_file_present=kill, latest_quote_at=quote_at,
                        approval_id=appr[1] if appr else None, last_touch_type=last[0] if last else None,
-                       reply_to=(await reply_targets(conn, [lead_id])).get(lead_id))
+                       reply_to=(await reply_targets(conn, [lead_id])).get(lead_id), used_goals=used,
+                       budget_usd=(await memory.lead_memory(conn, lead_id))["budget_usd"])
+
+
+async def once_used(conn) -> dict[str, set[str]]:
+    """Per lead, the ONCE_GOALS it has any decision for, whatever its status: one try at most (design daha-cok-satis 2)."""
+    rows = await (await conn.execute("select lead_id, array_agg(distinct goal) from decisions where goal = any(%s)"
+                                     " group by lead_id", (list(ONCE_GOALS),))).fetchall()
+    return {lid: set(goals) for lid, goals in rows}
 
 
 async def reply_targets(conn, lead_ids: list[str]) -> dict[str, dict]:

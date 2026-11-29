@@ -32,6 +32,19 @@ FAST_REPLY_RULES = (
     "English."
 )
 
+# appended only for the once-per-lead nudge goals (plain strings: no import from the gate)
+NUDGE_GOALS = ("trust_nudge", "budget_winback")
+NUDGE_RULES = (
+    " If goal is trust_nudge or budget_winback: write at most three or four short sentences. Do not ask any "
+    "question and do not use a question mark. No urgency or scarcity words. Never use the words guarantee, garanti, "
+    "promise or söz, not even negated. State the price exactly as {{price}}, once per language part, and never "
+    "repeat the customer's own amount. For goal trust_nudge: one short thank-you, then the price, then how to "
+    "proceed (replying 'yes' is enough). For goal budget_winback: respect their decision, say the option named in "
+    "lead_context budget_tier fits the budget they mentioned and was not shown to them before, then the price, then "
+    "how to proceed (replying 'yes' is enough), and say no reply is needed otherwise. In English never use the "
+    "words buy or purchase."
+)
+
 # no re.I on the letters: case-insensitively İ and ı also match plain i and I, which made all English "Turkish"
 _TR_CHARS = re.compile(r"[çğıöşüÇĞİÖŞÜ]")
 _TR = re.compile(r"\b(merhaba|evet|hayır|teşekkür|bilet|fiyat|nasıl|lütfen|ben|siz|için|var|ama|bu|mi|ne|değil)\b",
@@ -98,7 +111,7 @@ _FALLBACK_GOAL = {"offer": "offer", "confirm_order": "confirm", "human_message":
 def _fb(goal: str, action_type: str, channel: str, lang: str) -> str:
     # the action type picks the template kind; only "ask" and the post-call handoff use the goal, so a follow-up
     # never becomes a price offer
-    if goal.startswith("fast_reply"):
+    if goal.startswith("fast_reply") or goal in NUDGE_GOALS:
         kind = goal
     else:
         kind = goal if action_type == "ask" or goal == "call_handoff" else _FALLBACK_GOAL.get(action_type, "follow_up")
@@ -128,7 +141,8 @@ async def write_message(llm: LLM, goal: str, action_type: str, lead_ctx: dict, c
         language = "Turkish and English mixed, as the customer writes" if is_mixed(lead_ctx.get("last_message") or "") else lang
     user = f"action_type: {action_type}\ngoal: {goal}\nchannel: {channel}\nlanguage: {language}\nlead_context: {lead_ctx}"
     try:
-        system = SYSTEM + FAST_REPLY_RULES if goal.startswith("fast_reply") else SYSTEM
+        system = SYSTEM + (FAST_REPLY_RULES if goal.startswith("fast_reply")
+                           else NUDGE_RULES if goal in NUDGE_GOALS else "")
         out = await llm.parse("write", "mid", with_facts(system, facts), user, WriterOut,
                               lead_id=lead_ctx.get("lead_id"), max_out=800)
     except (BudgetExceeded, Abstain):

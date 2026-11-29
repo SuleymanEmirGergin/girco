@@ -1,7 +1,7 @@
 """Deterministic safety gate: the only place that can build an ApprovedAction. The LLM cannot pass it.
 
 Rules run in a fixed order and the first violation wins: KILL, LEAD_STATE, CONSENT, TOUCH_CAP, MIN_GAP,
-FAST_REPLY, BUY_ASK_ONCE, ORDER, TEXT. When in doubt it blocks.
+FAST_REPLY, NUDGE, BUY_ASK_ONCE, ORDER, TEXT. When in doubt it blocks.
 
 GateContext fields the loop must fill for orders and calls:
   last_inbound["received_at"]  when the yes was recorded (events.created_at, or the call reply's messages.created_at)
@@ -11,6 +11,11 @@ GateContext fields the loop must fill for orders and calls:
 
 With BUDGET_TIER a message stating a USD budget is also a fast-reply target, and a fast reply whose {{price}} quote
 is above the budget in reply_to's text is denied (FAST_REPLY).
+
+ONCE_GOALS follow_ups (NUDGE), each at most once per lead (used_goals): with TRUST_NUDGE a trust_nudge answers a
+positive message (nudge_target) on its channel and skips MIN_GAP; with BUDGET_WINBACK a budget_winback to a refused lead
+after a soft refusal (winback_target) is the only action LEAD_STATE lets through, obeys MIN_GAP, and its quote must be
+within budget_usd. Both need {{price}} with a valid quote and carry no question or urgency word.
 """
 import copy
 import hashlib
@@ -87,7 +92,9 @@ def _norm(text: str) -> str:
 
 
 def _word_re(words: list[str]) -> re.Pattern:
-    alts = sorted((re.escape(_norm(w)).replace(r"\ ", r"\s+") for w in words), key=len, reverse=True)
+    # a trailing * lets the word take suffixes ("teşekkür*" matches "teşekkürler")
+    alts = sorted((re.escape(_norm(w.rstrip("*"))).replace(r"\ ", r"\s+") + (r"\w*" if w.endswith("*") else "")
+                   for w in words), key=len, reverse=True)
     return re.compile(r"\b(?:" + "|".join(alts) + r")\b")
 
 
@@ -137,6 +144,43 @@ def fast_reply_target(r: dict | None, budget: bool = False) -> bool:
         or (budget and r["intent"] in ("question", "maybe", "other") and budget_from(r["text"] or "") is not None))
 
 
+# design 2026-11-29 daha-cok-satis: lifetime once-per-lead follow_up goals (TRUST_NUDGE, BUDGET_WINBACK)
+ONCE_GOALS = ("trust_nudge", "budget_winback")
+
+_POSITIVE_RE = _word_re(["güven ver*", "içim rahat*", "rahatla*", "teşekkür*", "sağ ol*", "memnun*", "dürüst*",
+                         "takdir*", "sevindim", "thank*", "appreciate*", "reassur*", "good to know", "glad",
+                         "honest*", "that helps"])
+_SOFT_REFUSAL_RE = _word_re(["şimdilik", "şu an", "şu anda", "şu aşamada", "bu aşamada", "henüz", "düşünmüyorum",
+                             "karar vermeyeceğim", "bütçe*", "pahalı*", "for now", "right now", "at the moment",
+                             "at this time", "not yet", "not now", "budget", "expensive"])
+_HARD_REFUSAL_RE = _word_re(["hayır", "istemiyorum", "istemiyoruz", "istemem", "ilgilenmiyorum", "asla", "kesinlikle",
+                             "vazgeçtim", "reddediyorum", "gerek yok", "bir daha", "yazmayın", "aramayın", "rahatsız",
+                             "başka yerden", "no", "nope", "never", "not interested", "stop", "unsubscribe",
+                             "leave me", "don't contact", "elsewhere"])
+URGENCY = ["hemen", "acele", "son şans", "son fırsat", "son gün", "kaçırma*", "tükenmeden", "sınırlı", "hurry",
+           "last chance", "limited", "running out", "act now", "don't miss"]
+_URGENCY_RE = _word_re(URGENCY)
+
+
+def has_urgency(text: str) -> bool:
+    return bool(_URGENCY_RE.search(_norm(text or "")))
+
+
+def nudge_target(r: dict | None) -> bool:
+    """An unanswered, question-free, hedge-free positive written message (TRUST_NUDGE). Pure; _act uses it."""
+    t = (r["text"] or "") if r else ""
+    return (bool(r) and not r["answered"] and r["channel"] in FAST_REPLY_CHANNELS
+            and r["intent"] in ("other", "maybe") and not has_question(t) and not has_hedge(t)
+            and not asks_price(t) and budget_from(t) is None and bool(_POSITIVE_RE.search(_norm(t))))
+
+
+def winback_target(r: dict | None) -> bool:
+    """An unanswered soft written refusal with no hard refusal or opt-out word (BUDGET_WINBACK). Pure; _act uses it."""
+    t = _norm(r["text"] or "") if r else ""
+    return (bool(r) and not r["answered"] and r["channel"] in FAST_REPLY_CHANNELS and r["intent"] == "no"
+            and bool(_SOFT_REFUSAL_RE.search(t)) and not _HARD_REFUSAL_RE.search(t))
+
+
 class FrozenQuote(Quote):
     """An approval's own quote: fields cannot be reassigned and raw is a read-only deep copy."""
     model_config = ConfigDict(frozen=True)
@@ -168,6 +212,8 @@ class GateContext(BaseModel):
     approval_id: str | None = None  # the server's recorded customer approval for latest_quote
     last_touch_type: str | None = None  # action_type of the lead's latest sent touch
     reply_to: dict | None = None  # message_id, channel, intent, text, answered
+    used_goals: list[str] = []  # the lead's ONCE_GOALS decisions with a status (the one being gated has none yet)
+    budget_usd: float | None = None  # the lead's stated USD budget (memory.lead_memory)
 
 
 class Denial(BaseModel):
@@ -252,7 +298,11 @@ def _order_violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> str 
 def _violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> tuple[str, str] | None:
     if ctx.kill_file_present:
         return "KILL", "kill file present"
-    if ctx.lead_status in CLOSED_STATES:
+    nudge = a.action_type == "follow_up" and a.goal == "trust_nudge"
+    winback = a.action_type == "follow_up" and a.goal == "budget_winback"
+    # the one exception: a single budget win-back to a refused lead
+    if ctx.lead_status in CLOSED_STATES and not (
+            winback and cfg.BUDGET_WINBACK and a.source == "agent" and ctx.lead_status == "refused"):
         return "LEAD_STATE", f"lead is {ctx.lead_status}"
     if a.source == "agent" and ctx.owner == "human":
         return "LEAD_STATE", "lead is owned by a human"
@@ -274,8 +324,14 @@ def _violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> tuple[str,
         # before the buy question, one touch stays reserved for the offer
         fast_ok = (fast and cfg.FAST_REPLY and fast_reply_target(ctx.reply_to, cfg.BUDGET_TIER)
                    and a.channel == ctx.reply_to["channel"] and ctx.touches < cfg.MAX_TOUCHES - (0 if ctx.close_asked else 1))
+        same = bool(ctx.reply_to) and a.channel == ctx.reply_to["channel"]
+        nudge_ok = (nudge and cfg.TRUST_NUDGE and same and ctx.close_asked and ctx.lead_status in ("offered", "maybe")
+                    and not ctx.used_goals and nudge_target(ctx.reply_to))
+        winback_ok = (winback and cfg.BUDGET_WINBACK and same and ctx.close_asked and ctx.lead_status == "refused"
+                      and "budget_winback" not in ctx.used_goals and winback_target(ctx.reply_to))
         gap = ctx.last_touch_day is not None and ctx.sim_day - ctx.last_touch_day < cfg.MIN_GAP_DAYS
-        if gap and not (handoff or fast_ok):
+        # a trust nudge answers the lead's own message, so it may go the same day; a win-back obeys the gap
+        if gap and not (handoff or fast_ok or nudge_ok):
             return "MIN_GAP", f"last touch day {ctx.last_touch_day}, today {ctx.sim_day}"
         if fast and not fast_ok:
             return "FAST_REPLY", "no unanswered question on this channel"
@@ -292,6 +348,20 @@ def _violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> tuple[str,
                 and (b := budget_from(ctx.reply_to["text"] or "")) is not None
                 and Decimal(str(q.price)) > Decimal(str(b))):
             return "FAST_REPLY", "quote price above the stated budget"
+        if (nudge and not nudge_ok) or (winback and not winback_ok):
+            return "NUDGE", "not a target, flag off, or already used"
+        if nudge or winback:
+            if a.text is None:
+                return "TEXT", "a nudge needs its text"
+            if has_question(a.text):
+                return "BUY_ASK_ONCE", "a nudge carries no question"
+            if has_urgency(a.text):
+                return "TEXT", "a nudge carries no urgency"
+            if PRICE_PLACEHOLDER not in a.text or not (
+                    q is not None and q.expires_day is not None and ctx.sim_day <= q.expires_day):
+                return "TEXT", "a nudge needs the price placeholder and a valid quote"
+            if winback and (ctx.budget_usd is None or Decimal(str(q.price)) > Decimal(str(ctx.budget_usd))):
+                return "NUDGE", "quote price above the stated budget"
     if a.action_type == "offer" and ctx.close_asked:
         return "BUY_ASK_ONCE", "buy question already asked"
     if a.action_type == "confirm_order" and (why := _order_violation(a, ctx, cfg)):
