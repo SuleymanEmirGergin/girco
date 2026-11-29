@@ -8,6 +8,7 @@ from agent.config import Settings
 from agent.contracts import ProposedAction, Quote
 from agent.safety.gate import (
     ApprovedAction, Denial, GateContext, asks_price, check, check_text, fast_reply_target, fill_price, has_hedge,
+    stop_scope,
 )
 
 cfg = Settings(_env_file=None)
@@ -796,3 +797,42 @@ def test_trust_nudge_never_restates_a_price_above_the_budget():
     assert isinstance(check(once(), nudge_ctx(budget_usd=231.2, latest_quote=quote(price="231.20")), NUDGE_CFG),
                       ApprovedAction)
     assert rule(check(once(), nudge_ctx(budget_usd=100.0, latest_quote=None), NUDGE_CFG)) == "TEXT"  # no crash
+
+
+@pytest.mark.parametrize("text, inbound, expected", [
+    # channel-only, Turkish
+    ("Lütfen bu kanaldan benimle bir daha iletişime geçmeyin.", "email", "email"),
+    ("Buradan yazmayın lütfen", "whatsapp", "whatsapp"),
+    ("E-postayla değil lütfen", "email", "email"),
+    ("Bana e-posta atmayın", "whatsapp", "email"),  # the named channel, not the one it came on
+    ("Beni aramayın", "voice", "voice"),
+    ("bu numaraya yazmayin", "whatsapp", "whatsapp"),
+    ("Bu e-posta adresine yazmayın", "email", "email"),
+    # channel-only, English
+    ("Please do not contact me on this channel again", "email", "email"),
+    ("Not on this channel, please.", "whatsapp", "whatsapp"),
+    ("not by email please", "whatsapp", "email"),
+    ("Stop emailing me", "email", "email"),
+    ("Don't text me", "email", "whatsapp"),
+    ("Please don't message me here", "whatsapp", "whatsapp"),
+    ("Don't email me anymore", "email", "email"),
+    # global
+    ("Bana hiç yazmayın", "email", None),
+    ("stop contacting me", "email", None),
+    ("unsubscribe from everything", "email", None),
+    ("Beni listeden çıkarın", "email", None),
+    ("STOP", "email", None),
+    ("", "email", None),
+    (None, "email", None),
+    # ambiguous: global (fail closed)
+    ("Don't call or email me", "email", None),
+    ("Bu kanaldan yazmayın, bilet de istemiyorum", "email", None),
+    ("Stop emailing me, never contact me again", "email", None),
+    ("Yazmayın", "email", None),
+    ("bu kanaldan yazmayın", None, None),
+    ("E-postayla değil, WhatsApp'tan yazın", "email", None),
+    ("Buradan yazmayın, arayın", "whatsapp", None),
+    ("Do not contact me on any channel", "email", None),
+])
+def test_stop_scope(text, inbound, expected):
+    assert stop_scope(text, inbound) == expected

@@ -38,7 +38,7 @@ from agent.safety.gate import (
     fill_price, has_question, has_urgency, idem_key, nudge_target, ungrounded_travel, winback_target,
 )
 from agent.twin.beliefs import ATTRS, Belief, from_json, prior_for, silence_update, update
-from agent.twin.policy import CLOSED_STATUSES, Decision, PolicyConfig, channel_key, choose
+from agent.twin.policy import CLOSED_STATUSES, Decision, PolicyConfig, channel_key, choose, follow_up_goal
 from agent.twin.priority import top_leads
 from agent.twin.response_model import MIN_REFIT, OfferFeatures, ResponseModel, brier, event_offer_features, features
 
@@ -319,6 +319,8 @@ async def _refresh_leads(ctx: Ctx, conn) -> None:
     # also once per sim day and on boot: new leads, deal stages and permissions change on the server
     if unlocked or not known or ctx.leads_day != ctx.sim_day:
         await db.upsert_leads(conn, await ctx.port.list_leads())  # on failure the events stay unprocessed: retried
+        if ctx.settings.CHANNEL_OPTOUT:  # after the sync: only a channel the server still permits counts as open
+            await db.reopen_channel_stops(conn)
         ctx.leads_day = ctx.sim_day
         await conn.execute("update events set processed_at = now() where event_id = any(%s)", ([r[0] for r in unlocked],))
     # every tick, not only on a refresh: a DB filled before this rule existed is fixed too (cheap, indexed by status)
@@ -413,7 +415,7 @@ async def _process_events(ctx: Ctx, conn) -> tuple[set[str], set[str]]:
     blocked: set[str] = set()
     for e, s in sorted(zip(evs, sigs), key=lambda p: FIRST.get(p[1].intent, 2)):  # stable: same-rank keep order
         try:
-            await db.apply_intent(conn, e.lead_id, e, s)
+            await db.apply_intent(conn, e.lead_id, e, s, ctx.settings.CHANNEL_OPTOUT)
         except Exception as ex:  # consent state unknown for this lead: no action for it this tick
             blocked.add(e.lead_id)
             await db.incident(conn, e.lead_id, "event_failed", {"event_id": e.event_id, "error": repr(ex)[:1000]})
@@ -825,7 +827,7 @@ async def _call_reply(ctx: Ctx, conn, lead_id: str, decision_id: int, lang: str)
         return None
     sig = await extract_signal(ctx.llm, row[1], "voice", lang)
     e = _call_event(row[0], lead_id, row[1], ctx.sim_day)
-    await db.apply_intent(conn, lead_id, e, sig)
+    await db.apply_intent(conn, lead_id, e, sig, ctx.settings.CHANNEL_OPTOUT)
     await _learn(ctx, conn, lead_id, sig, e.event_id)
     return {"event_id": e.event_id, "intent": sig.intent, "intent_confidence": sig.intent_confidence, "text": row[1],
             "received_at": row[2]}
@@ -1106,6 +1108,12 @@ async def _act(ctx: Ctx, conn, yes_leads: set[str], blocked: set[str], st: TickS
               and nudge_target(r) and ls.consents.get(r["channel"]) == "ok" and ls.touches < s.MAX_TOUCHES
               and lead_id not in used and (ls.has_quote or lead_id not in waiting)):  # design daha-cok-satis 3
             d = Decision(action_type="follow_up", channel=r["channel"], goal="trust_nudge", values={}, predicted={})
+        elif (d.action_type == "wait" and not d.goal and s.CHANNEL_OPTOUT and ls.close_asked and ls.status == "offered"
+              and not ls.follow_up_done and "opted_out" in ls.consents.values()
+              and (chan := _best_channel(b, ls.consents))):
+            # design skor-kaldiraclari 2: after a channel-only stop the one follow-up goes on a channel still open
+            d = Decision(action_type="follow_up", channel=chan, goal=follow_up_goal(b), values={},
+                         predicted=ctx.model.predict(b, "follow_up", chan, ctx.offer, ls.touches))
         if d.action_type != "wait":
             # a post-maybe follow_up stays text: the call's own handoff would be a second follow_up
             if (lead_id in due and d.channel != "voice" and d.action_type != "follow_up"
