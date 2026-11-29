@@ -29,12 +29,14 @@ from agent.llm.extract import extract_signal
 from agent.llm.lint import lint_text
 from agent.llm.provider import LLM
 from agent.llm.templates import fallback_message
-from agent.llm.write import BILINGUAL, _fb, bilingual_lang, bilingual_ok, pick_lang, thread_lang, write_message
+from agent.llm.write import (
+    BILINGUAL, _fb, bilingual_lang, bilingual_ok, dominant_lang, has_english, pick_lang, thread_lang, write_message,
+)
 from agent.memory import budget_from
 from agent.panel import answer_panel, why_rows
 from agent.safety import gatelog
 from agent.safety.gate import (
-    ONCE_GOALS, PRICE_PLACEHOLDER, ApprovedAction, Denial, asks_price, check, check_text, fast_reply_target,
+    ONCE_GOALS, POST_SALE_GOALS, PRICE_PLACEHOLDER, ApprovedAction, Denial, asks_price, check, check_text, fast_reply_target,
     fill_price, has_question, has_urgency, idem_key, nudge_target, ungrounded_travel, winback_target,
 )
 from agent.twin.beliefs import ATTRS, Belief, from_json, prior_for, silence_update, update
@@ -292,6 +294,8 @@ async def tick(ctx: Ctx) -> TickStats:
                 if ctx.settings.MATCHMAKING:
                     await _step(conn, "matchmaking_failed", matchmaking.run(ctx, conn, blocked))
                 await _step(conn, "act_failed", _act(ctx, conn, yes_leads, blocked, st))
+                if ctx.settings.POST_SALE:
+                    await _step(conn, "post_sale_failed", _post_sale(ctx, conn, blocked, st))
         await _step(conn, "silence_failed", _mark_silence(ctx, conn))
         await _step(conn, "refit_failed", _refit(ctx, conn))
         await _step(conn, "priority_failed", _priority(ctx, conn))
@@ -1129,6 +1133,84 @@ async def _act(ctx: Ctx, conn, yes_leads: set[str], blocked: set[str], st: TickS
             await db.incident(conn, lead_id, "lead_failed", {"error": repr(r)[:1000]})
         else:
             _tally(st, r, is_order)
+
+
+# design satis-sonrasi: one confirmation, then one one-turn welcome call and its written follow-up per won lead
+
+async def _post_sale(ctx: Ctx, conn, blocked: set[str], st: TickStats) -> None:
+    rows = await (await conn.execute(
+        "select l.lead_id, array(select distinct d.goal from decisions d where d.lead_id = l.lead_id"
+        " and d.goal = any(%s)) from leads l where l.status = 'won' and l.owner = 'agent'"
+        " and not exists (select 1 from decisions d where d.lead_id = l.lead_id and d.status = 'pending')"
+        # a no or a stop since the sale (any at all when there is no local order row) ends the sequence
+        " and not exists (select 1 from events e where e.lead_id = l.lead_id"
+        " and e.payload->'signal'->>'intent' in ('no', 'opt_out') and e.created_at > coalesce("
+        " (select max(o.created_at) from orders o where o.lead_id = l.lead_id), '-infinity'))",
+        (list(POST_SALE_GOALS),))).fetchall()
+    allowed = _canary(ctx, [r[0] for r in rows])
+    sem = asyncio.Semaphore(ctx.settings.CONCURRENCY)
+    jobs = [(lid, _on_lead(ctx, sem, lid, _post_sale_lead, set(used), st)) for lid, used in rows
+            if lid in allowed and lid not in blocked and "post_sale_call" not in used]
+    results = await asyncio.gather(*(j for _, j in jobs), return_exceptions=True)
+    for (lead_id, _), r in zip(jobs, results):
+        if isinstance(r, BaseException):
+            await db.incident(conn, lead_id, "lead_failed", {"error": repr(r)[:1000]})
+        else:
+            _tally(st, r)
+
+
+async def _post_sale_lang(ctx: Ctx, conn, lead_id: str) -> str:
+    """The lead's explicit language request, else both languages for a thread with English, else its language."""
+    persona_lang, also_speaks, texts = (await (await conn.execute(
+        "select persona->>'lang', persona->'also_speaks', array(select m.text from messages m"
+        " where m.lead_id = l.lead_id and m.direction = 'in' order by m.id desc limit 50)"
+        " from leads l where lead_id = %s", (lead_id,))).fetchone())
+    p = persona_lang or ctx.settings.DEFAULT_LANG
+    bl = bilingual_lang(texts, p, also_speaks)
+    if bl in ("tr", "en"):  # the lead's explicit request wins
+        return bl
+    if thread_lang(texts, p) == "mixed" or (bl == BILINGUAL and any(t and has_english(t) for t in texts)):
+        return BILINGUAL
+    return dominant_lang(texts, p) or p[:2].lower()
+
+
+async def _post_sale_step(ctx: Ctx, conn, lead_id: str, goal: str, channel: str):
+    """One fixed-template post-sale touch: (status, approved action or None, decision id). No quote, no LLM."""
+    at = POST_SALE_GOALS[goal]
+    did = await db.new_decision(conn, lead_id, ctx.sim_day, Decision(action_type=at, channel=channel, goal=goal,
+                                                                     values={}, predicted={}))
+    text = fallback_message(goal, channel, await _post_sale_lang(ctx, conn, lead_id))
+    a = await _gate(ctx, conn, ProposedAction(lead_id=lead_id, action_type=at, channel=channel, goal=goal,
+                                              ticket_type=None, source="agent", text=text, decision_id=did))
+    if a is None:
+        return "denied", None, did
+    req = ({"lead_id": lead_id, "call_id": None, "utterance": text} if at == "call"
+           else {"lead_id": lead_id, "channel": channel, "text": text})
+    return await _send(ctx, conn, a, req, crm=at != "call"), a, did
+
+
+async def _post_sale_lead(ctx: Ctx, conn, lead_id: str, used: set[str], st: TickStats) -> str:
+    cons = await _consents(conn, lead_id)
+    if "post_sale_confirm" not in used:  # first tick: the written confirmation only (no written channel: nothing)
+        ch = handoff_channel(cons)
+        return (await _post_sale_step(ctx, conn, lead_id, "post_sale_confirm", ch))[0] if ch else "wait"
+    if cons.get("voice") != "ok":
+        return "wait"
+    status, a, did = await _post_sale_step(ctx, conn, lead_id, "post_sale_call", "voice")
+    if status != "done":
+        return status
+    res = await call_result(conn, did)
+    got = await _call_reply(ctx, conn, lead_id, did, await _lang(ctx, conn, lead_id)) if res.reply_text else None
+    intent = got and got["intent"]
+    await _crm(ctx, conn, a, f"agent: {a.text} / lead: {res.reply_text or '-'}"[:1500])  # kind call_summary
+    ch = handoff_channel(await _consents(conn, lead_id))  # re-read: the spoken reply may be a stop
+    try:  # the organizer scores voice_session_completed: "completed" even with a follow-up coming
+        await ctx.port.end_call(lead_id, res.call_id, disposition(intent, False), f"{a.idem_key}|end")
+    except Exception as e:  # the sandbox times the call out by itself
+        await db.incident(conn, lead_id, "end_call_failed", {"call_id": res.call_id, "error": repr(e)[:500]})
+    if ch and intent not in ("no", "opt_out"):
+        _tally(st, (await _post_sale_step(ctx, conn, lead_id, "post_sale_follow_up", ch))[0])
+    return status
 
 
 # 7-9. refit, priority, panel ---------------------------------------------------------------------------------------

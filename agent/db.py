@@ -7,7 +7,7 @@ from agent import memory
 from agent.config import Settings
 from agent.contracts import Event, Lead, Quote, Signal
 from agent.safety import gatelog
-from agent.safety.gate import _BUY_NO_RE, CLOSED_STATES, ONCE_GOALS, GateContext, _norm, stop_scope
+from agent.safety.gate import _BUY_NO_RE, CLOSED_STATES, ONCE_GOALS, POST_SALE_GOALS, GateContext, _norm, stop_scope
 from agent.twin.beliefs import Belief, entropy, from_json, prior_for, to_json
 from agent.twin.policy import Decision, LeadState
 from agent.twin.response_model import brier
@@ -135,7 +135,7 @@ async def gate_context(conn, lead_id: str, sim_day: int, kill: bool) -> GateCont
         inbound = {"event_id": appr[0], "intent": "yes", "intent_confidence": 1.0, "text": "", "received_at": appr[2]}
     used = [r[0] for r in await (await conn.execute(  # the decision being gated has no status yet: not counted
         "select distinct goal from decisions where lead_id = %s and goal = any(%s) and status is not null",
-        (lead_id, list(ONCE_GOALS)))).fetchall()]
+        (lead_id, [*ONCE_GOALS, *POST_SALE_GOALS]))).fetchall()]
     return GateContext(lead_status=lead[0], owner=lead[1], consents=consents, touches=lead[2], last_touch_day=lead[3],
                        close_asked=lead[4], sim_day=sim_day, order_exists=order is not None, latest_quote=quote,
                        last_inbound=inbound, kill_file_present=kill, latest_quote_at=quote_at,
