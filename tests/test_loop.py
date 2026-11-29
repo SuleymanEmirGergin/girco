@@ -574,7 +574,8 @@ async def test_canary_leads_limits_who_the_agent_touches(env):
 
 
 async def test_a_lead_the_server_already_booked_is_never_contacted(env):
-    booked = Lead(lead_id="L1", region="US", channels=["email"], persona={"lang": "en", "deal_stage": "booked"})
+    booked = Lead(lead_id="L1", region="US", channels=["email"],
+                  persona={"lang": "en", "deal_stage": "booked", "has_order": True})
     port = StubPort([booked, lead("L2")])
     ctx = await boot(env, port)
     await loop.tick(ctx)
@@ -582,12 +583,74 @@ async def test_a_lead_the_server_already_booked_is_never_contacted(env):
     assert not port.sent_to("L1") and port.sent_to("L2")
 
 
+def booked(has_order=None):
+    persona = {"lang": "tr", "deal_stage": "booked", **({} if has_order is None else {"has_order": has_order})}
+    return Lead(lead_id="L1", region="EU", channels=["whatsapp"], persona=persona)
+
+
+async def test_a_seeded_booked_lead_without_a_server_order_stays_open_and_is_contacted(env):
+    port = StubPort([booked(has_order=False)])
+    ctx = await boot(env, port)
+    await loop.tick(ctx)
+    assert rows(env.conn, "select status from leads") != [("won",)]
+    assert port.sent_to("L1")
+
+
+async def test_booked_with_the_order_list_unknown_still_closes(env):
+    port = StubPort([booked()])
+    ctx = await boot(env, port)
+    await loop.tick(ctx)
+    assert rows(env.conn, "select status from leads") == [("won",)]
+    assert not port.sent_to("L1")
+
+
+@pytest.mark.parametrize("status", ["refused", "frozen"])
+async def test_booked_with_the_order_list_unknown_does_not_close_a_refused_or_frozen_lead(env, status):
+    port = StubPort([booked()])
+    ctx = await boot(env, port)
+    async with env.pool.connection() as conn:
+        await loop._refresh_leads(ctx, conn)
+        env.conn.execute("update leads set status = %s", (status,))
+        await loop._refresh_leads(ctx, conn)
+        assert rows(env.conn, "select status from leads") == [(status,)]
+        env.conn.execute("update leads set persona = persona || '{\"has_order\": false}'")  # the list is known later
+        await loop._refresh_leads(ctx, conn)
+    assert rows(env.conn, "select status from leads") == [(status,)]
+
+
+@pytest.mark.parametrize("close_asked, reopened", [(False, "new"), (True, "offered")])
+async def test_a_lead_the_old_rule_closed_without_an_order_is_reopened_once(env, close_asked, reopened):
+    port = StubPort([booked(has_order=False)])
+    ctx = await boot(env, port)
+    async with env.pool.connection() as conn:
+        await loop._refresh_leads(ctx, conn)
+        env.conn.execute("update leads set status = 'won', close_asked = %s", (close_asked,))  # the old rule's doing
+        await loop._refresh_leads(ctx, conn)
+        first = rows(env.conn, "select status, updated_at from leads")
+        await loop._refresh_leads(ctx, conn)
+    assert first[0][0] == reopened
+    assert rows(env.conn, "select status, updated_at from leads") == first  # idempotent: no flip-flop
+
+
+@pytest.mark.parametrize("status", ["pending", "confirmed"])
+async def test_a_won_lead_with_a_local_order_row_stays_won(env, status):
+    port = StubPort([booked(has_order=False)])
+    ctx = await boot(env, port)
+    async with env.pool.connection() as conn:
+        await loop._refresh_leads(ctx, conn)
+        env.conn.execute("update leads set status = 'won'")
+        env.conn.execute("insert into orders (lead_id, quote_id, yes_event_id, status) values ('L1', 'Q1', 'E1', %s)",
+                         (status,))
+        await loop._refresh_leads(ctx, conn)
+    assert rows(env.conn, "select status from leads") == [("won",)]
+
+
 async def test_a_booking_seen_on_a_later_refresh_closes_the_lead(env):
     port = StubPort([lead("L1")])
     ctx = await boot(env, port)
     async with env.pool.connection() as conn:
         await loop._refresh_leads(ctx, conn)
-        port.leads = [Lead(lead_id="L1", region="US", channels=["email"], persona={"lang": "en", "deal_stage": "booked"})]
+        port.leads = [Lead(lead_id="L1", region="US", channels=["email"], persona={"lang": "en", "has_order": True})]
         await loop._refresh_leads(ctx, conn)  # same day: no new list call, status untouched
         assert rows(env.conn, "select status from leads") == [("new",)]
         ctx.sim_day += 1
