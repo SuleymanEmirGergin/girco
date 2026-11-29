@@ -7,7 +7,10 @@ from agent import memory
 from agent.config import Settings
 from agent.contracts import Event, Lead, Quote, Signal
 from agent.safety import gatelog
-from agent.safety.gate import _BUY_NO_RE, CLOSED_STATES, ONCE_GOALS, GateContext, _norm, stop_scope
+from agent.safety.gate import (
+    _BUY_NO_RE, _HARD_REFUSAL_RE, _NEGATIVE_RE, _NOT_NOW_RE, CLOSED_STATES, ONCE_GOALS, REOFFER_GOAL, GateContext,
+    _norm, stop_scope,
+)
 from agent.twin.beliefs import Belief, entropy, from_json, prior_for, to_json
 from agent.twin.policy import Decision, LeadState
 from agent.twin.response_model import brier
@@ -141,7 +144,8 @@ async def gate_context(conn, lead_id: str, sim_day: int, kill: bool) -> GateCont
                        last_inbound=inbound, kill_file_present=kill, latest_quote_at=quote_at,
                        approval_id=appr[1] if appr else None, last_touch_type=last[0] if last else None,
                        reply_to=(await reply_targets(conn, [lead_id])).get(lead_id), used_goals=used,
-                       budget_usd=(await memory.lead_memory(conn, lead_id))["budget_usd"])
+                       budget_usd=(await memory.lead_memory(conn, lead_id))["budget_usd"],
+                       reoffer_ok=lead[4] and await reoffer_ok(conn, lead_id))
 
 
 async def once_used(conn) -> dict[str, set[str]]:
@@ -230,6 +234,39 @@ def _stop_channel(event: Event) -> str | None:
         scope = raw.get("scope") if raw.get("scope") is not None else body.get("scope")  # as the client's _event reads
         return event.channel if scope == "channel" and event.channel else None
     return stop_scope(event.text, event.channel)
+
+
+async def reoffer_ok(conn, lead_id: str) -> bool:
+    """CHANNEL_OPTOUT: may this open lead get its one extra offer (REOFFER_GOAL)? Only when the first offer went out
+    on a channel a channel-only stop has since closed, and nothing the lead said reads as a no. Fail closed."""
+    row = await (await conn.execute(
+        "select l.close_asked and l.status in ('offered', 'engaged')"
+        " and (select c.state from decisions d join consents c on c.lead_id = d.lead_id and c.channel = d.channel"
+        "      where d.lead_id = l.lead_id and d.action_type = 'offer' and d.status = 'done'"
+        "      order by d.id desc limit 1) = 'opted_out'"
+        " and exists (select 1 from consents c where c.lead_id = l.lead_id and c.state = 'ok')"
+        " and not exists (select 1 from decisions d where d.lead_id = l.lead_id and d.goal = %s"
+        "                 and d.status is not null)"
+        " and not exists (select 1 from events e where e.lead_id = l.lead_id"
+        "                 and (e.processed_at is null or e.payload->'signal'->>'intent' in ('no', 'maybe')))"
+        # a call reply's intent is stored nowhere: a spoken no would go unseen
+        " and not exists (select 1 from messages m where m.lead_id = l.lead_id and m.direction = 'in'"
+        "                 and (m.channel = 'voice' or m.event_id like 'msg:%%'))"
+        " from leads l where l.lead_id = %s", (REOFFER_GOAL, lead_id))).fetchone()
+    if not (row and row[0]):
+        return False
+    stops = [Event(event_id=r[0], lead_id=lead_id, type=r[1], channel=r[2], text=r[3], sim_day=r[4], payload=r[5])
+             for r in await (await conn.execute(
+                 "select event_id, type, channel, text, sim_day, payload from events where lead_id = %s"
+                 " and (type = 'opt_out' or payload->'signal'->>'intent' = 'opt_out')", (lead_id,))).fetchall()]
+    if not stops or any(_stop_channel(e) is None for e in stops):
+        return False
+    ids = [e.event_id for e in stops]  # the stops' own words ("bir daha") are no refusal: stop_scope judged them
+    texts = [r[0] for r in await (await conn.execute(
+        "select text from messages where lead_id = %s and direction = 'in' and text is not null"
+        " and (event_id is null or not event_id = any(%s))", (lead_id, ids))).fetchall()]
+    refusal = (_BUY_NO_RE, _HARD_REFUSAL_RE, _NEGATIVE_RE, _NOT_NOW_RE)
+    return not any(rx.search(_norm(t)) for t in texts for rx in refusal)
 
 
 async def reopen_channel_stops(conn) -> list[str]:

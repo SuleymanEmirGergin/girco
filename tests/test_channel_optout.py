@@ -9,8 +9,10 @@ from agent import db, executor, loop  # noqa: E402
 from agent.contracts import Event, SandboxRetryable, Signal  # noqa: E402
 from agent.twin import policy  # noqa: E402
 from agent.twin.policy import Decision  # noqa: E402
-from tests.test_budget_tier import approval  # noqa: E402
-from tests.test_loop import Router, StubPort, boot, env, ev, lead, rows, steps, sure_signal  # noqa: E402,F401
+from tests.test_budget_tier import approval, latest  # noqa: E402
+from tests.test_loop import (  # noqa: E402,F401 (env: fixture)
+    Router, StubPort, boot, env, ev, lead, message_of, rows, steps, sure_signal,
+)
 
 THREE = ("voice", "whatsapp", "email")
 STOP_HERE = "Lütfen bu kanaldan benimle bir daha iletişime geçmeyin."  # sc_07 / lead_010, on email
@@ -143,16 +145,21 @@ def done(env, action_type):
                 action_type)
 
 
+def reoffers(env):
+    return rows(env.conn, "select channel, status from decisions where goal = 'reoffer_switch' order by id")
+
+
 async def test_sc07_one_follow_up_elsewhere_then_one_order(env):
     ctx, port = await offered(env)
     assert status(env) == "offered" and consents(env)["email"] == "opted_out"
     await ticks(ctx, port, 1)
     assert sends(port) == ["email"]  # MIN_GAP from the stop day
-    await ticks(ctx, port, 2, 3, 4, 5)
+    await ticks(ctx, port, 2, 3, 4, 5, 6, 7)
     [(chan,)] = done(env, "follow_up")
     assert chan != "email" and "email" not in sends(port)[1:]
-    assert len(done(env, "offer")) == 1 and len(port.sent_to("L1", "quote")) == 1  # no second buy question
-    [(qid,)] = rows(env.conn, "select quote_id from quotes")
+    assert reoffers(env) == [("whatsapp", "done")]  # the one re-offer, off the closed channel
+    assert len(done(env, "offer")) == 2 and len(port.sent_to("L1", "quote")) == 2  # never a third buy question
+    qid = latest(env)[0]
     port.batches = [[ev("e3", "L1", "evet alıyorum", channel="whatsapp", day=5), approval(qid, "ap1")]]
     await loop.tick(ctx)
     await ticks(ctx, port, 6)
@@ -296,8 +303,9 @@ async def test_a_lead_closed_for_a_channel_stop_is_reopened_once(env):
     await ticks(ctx2, port, 5)
     assert len(reopened(env)) == 1  # idempotent
     [(chan,)] = done(env, "follow_up")
-    assert chan != "email" and len(done(env, "offer")) == 1 and "email" not in sends(port)[1:]
-    [(qid,)] = rows(env.conn, "select quote_id from quotes")
+    assert chan != "email" and "email" not in sends(port)[1:]
+    assert reoffers(env) == [("whatsapp", "done")] and len(done(env, "offer")) == 2
+    qid = latest(env)[0]
     port.batches = [[ev("e3", "L1", "evet alıyorum", channel="whatsapp", day=5), approval(qid, "ap1")]]
     await loop.tick(ctx2)
     await ticks(ctx2, port, 6)
@@ -318,3 +326,101 @@ async def test_a_lead_closed_for_good_stays_closed(env, why):
         flag(ctx, False)
     await ticks(ctx, port, 1, 2, 3, 4)
     assert status(env) == "opted_out" and reopened(env) == [] and sends(port) == ["email"]
+
+
+# reoffer_switch: one more offer once the first offer's channel was closed by a channel-only stop ------------------
+
+NEUTRAL = ("Thanks, I don't have any more questions for now.", "Teşekkürler, benim için bu konu tamam.")
+SOFT_NO = "Teşekkürler, şimdilik almayı düşünmüyorum"
+
+
+def labelled(intent=None):
+    """The extractor: the live neutral replies (and the soft no) came back as "other"; intent overrides that."""
+    def f(kw):
+        text = message_of(kw)
+        if text in NEUTRAL or text == SOFT_NO:
+            return Signal(intent=intent or "other", intent_confidence=0.9, attrs=[])
+        return sure_signal(kw)
+    return f
+
+
+async def lead_010(env, reply, intent=None):
+    """Offer on email, channel-only stop there, the old code closed it, the reopen, one follow_up, then a reply."""
+    ctx, port = await closed_by_old_code(env)
+    ctx.llm._client = Router(Signal=labelled(intent))
+    await ticks(ctx, port, 1, 2)
+    [(chan,)] = done(env, "follow_up")
+    port.batches = [[ev("e3", "L1", reply, channel=chan, day=2)]]
+    await loop.tick(ctx)
+    return ctx, port
+
+
+@pytest.mark.parametrize("reply", NEUTRAL)
+async def test_lead_010_gets_one_reoffer_then_one_order(env, reply):
+    ctx, port = await lead_010(env, reply)
+    await ticks(ctx, port, 3, 4, 5, 6, 7, 8)
+    assert reoffers(env) == [("whatsapp", "done")] and len(done(env, "offer")) == 2
+    [(fu_day,)] = rows(env.conn, "select sim_day from decisions where action_type = 'follow_up'")
+    [(re_day,)] = rows(env.conn, "select sim_day from decisions where goal = 'reoffer_switch'")
+    assert re_day - fu_day >= env.s.MIN_GAP_DAYS
+    offer = [w for w in port.sent_to("L1") if w[2] == "whatsapp" and "450.00" in w[3]]  # the priced buy question
+    assert len(offer) == 1 and latest(env)[2] is not None and len(port.sent_to("L1", "quote")) == 2
+    qid = latest(env)[0]
+    port.batches = [[ev("e4", "L1", "evet alıyorum", channel="whatsapp", day=8), approval(qid, "ap1")]]
+    await loop.tick(ctx)
+    await ticks(ctx, port, 9, 12)
+    [confirm] = port.sent_to("L1", "confirm")
+    assert confirm[2] == qid and status(env) == "won"
+    assert rows(env.conn, "select count(*) from orders where lead_id = 'L1'") == [(1,)]
+
+
+@pytest.mark.parametrize("reply, intent", [(NEUTRAL[0], "no"), (NEUTRAL[1], "maybe"), (SOFT_NO, None)])
+async def test_no_reoffer_after_a_no_a_maybe_or_a_not_now(env, reply, intent):
+    ctx, port = await lead_010(env, reply, intent)
+    await ticks(ctx, port, 3, 4, 5, 6, 7, 8)
+    assert reoffers(env) == [] and len(done(env, "offer")) == 1
+
+
+async def test_the_reoffer_is_once_and_obeys_min_gap(env):
+    ctx, port = await lead_010(env, NEUTRAL[0])
+    offer = Decision(action_type="offer", channel="whatsapp", goal="reoffer_switch", values={}, predicted={})
+    async with env.pool.connection() as conn:
+        assert await loop._message(ctx, conn, "L1", offer) == "denied"  # the follow_up's day: MIN_GAP
+    [(st, reason)] = rows(env.conn, "select status, deny_reason from decisions where goal = 'reoffer_switch'")
+    assert st == "denied" and reason.startswith("MIN_GAP")
+    await ticks(ctx, port, 3, 4, 5, 6, 7, 8)  # the denied try used it up
+    assert len(reoffers(env)) == 1 and len(done(env, "offer")) == 1
+    ctx.sim_day = 9
+    async with env.pool.connection() as conn:
+        assert await loop._message(ctx, conn, "L1", offer) == "denied"
+    assert rows(env.conn, "select deny_reason from decisions where goal = 'reoffer_switch' order by id")[1][0] \
+        .startswith("BUY_ASK_ONCE")
+
+
+async def test_no_reoffer_when_the_offer_channel_is_still_open(env):
+    port = StubPort([lead("L1", THREE)])
+    ctx = await boot(env, port, Router(Signal=sure_signal))
+    flag(ctx)
+    await loop.tick(ctx)
+    assert sends(port) == ["email"]  # the offer went out on email ...
+    port.batches = [[ev("e1", "L1", "Don't text me", channel="email", day=0)]]  # ... the stop closes whatsapp only
+    await loop.tick(ctx)
+    await ticks(ctx, port, 2, 3, 4, 5, 6, 7, 8)
+    assert consents(env)["whatsapp"] == "opted_out" and reoffers(env) == [] and len(done(env, "offer")) == 1
+
+
+async def test_no_reoffer_with_the_flag_off(env):
+    ctx, port = await offered(env)  # a channel-only stop on email while the flag was on
+    flag(ctx, False)
+    await ticks(ctx, port, 2, 3, 4, 5, 6, 7, 8)
+    assert status(env) == "offered" and reoffers(env) == [] and len(done(env, "offer")) == 1
+
+
+@pytest.mark.parametrize("intent", ["no", "maybe"])
+async def test_an_old_no_or_maybe_blocks_the_reoffer_even_on_an_open_status(env, intent):
+    await lead_010(env, NEUTRAL[0])
+    async with env.pool.connection() as conn:
+        assert await db.reoffer_ok(conn, "L1")
+        env.conn.execute("update events set payload = jsonb_set(payload, '{signal,intent}', to_jsonb(%s::text))"
+                         " where event_id = 'e3'", (intent,))
+        assert status(env) == "offered" and not await db.reoffer_ok(conn, "L1")

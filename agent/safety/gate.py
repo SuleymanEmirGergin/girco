@@ -145,7 +145,9 @@ def fast_reply_target(r: dict | None, budget: bool = False) -> bool:
 
 
 # design 2026-11-29 daha-cok-satis: lifetime once-per-lead follow_up goals (TRUST_NUDGE, BUDGET_WINBACK)
-ONCE_GOALS = ("trust_nudge", "budget_winback")
+# reoffer_switch (CHANNEL_OPTOUT): the one extra offer after the first one's channel was closed by a channel-only stop
+REOFFER_GOAL = "reoffer_switch"
+ONCE_GOALS = ("trust_nudge", "budget_winback", REOFFER_GOAL)
 
 # no "honest*"/"dürüst*": "honestly, this is spam" is not praise
 _POSITIVE_RE = _word_re(["güven ver*", "içim rahat*", "rahatla*", "teşekkür*", "sağ ol*", "memnun*",
@@ -186,6 +188,9 @@ _BUY_NO_RE = _word_re(["hayır", "istemiyorum", "istemiyoruz", "istemem", "ilgil
                        "vazgeçtim", "almayacağım", "almıyorum", "almam", "gerek yok", "reddediyorum",
                        "not interested", "no thanks", "no thank you", "not for me", "i'll pass", "i will pass",
                        "don't want", "do not want"])
+# a not-now or soft no, whatever intent the extractor gave it: no re-offer (bare "for now" / "şimdilik" stays neutral)
+_NOT_NOW_RE = _word_re(["düşünmüyorum", "karar vermeyeceğim", "almayacağım", "almayacağız", "vazgeç*", "istemiyorum",
+                        "not now", "not yet", "skip", "i'll pass", "not interested"])
 _CHANNEL_RE = {
     "email": re.compile(r"\be-?\s?(?:posta|mail)\w*|\bmail\w*|\binbox\b"),
     "whatsapp": re.compile(r"\bwhats?\s?app\w*|\bwp\b|\bsms\w*|\btext(?:ing|ed|s)?\b"),
@@ -271,6 +276,7 @@ class GateContext(BaseModel):
     reply_to: dict | None = None  # message_id, channel, intent, text, answered
     used_goals: list[str] = []  # the lead's ONCE_GOALS decisions with a status (the one being gated has none yet)
     budget_usd: float | None = None  # the lead's stated USD budget (memory.lead_memory)
+    reoffer_ok: bool = False  # db.reoffer_ok: the facts that allow the one REOFFER_GOAL offer
 
 
 class Denial(BaseModel):
@@ -456,7 +462,10 @@ def _violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> tuple[str,
                 return "TEXT", "a nudge needs the price placeholder and a valid quote"
             if winback and (ctx.budget_usd is None or Decimal(str(q.price)) > Decimal(str(ctx.budget_usd))):
                 return "NUDGE", "quote price above the stated budget"
-    if a.action_type == "offer" and ctx.close_asked:
+    # the one exception: a single re-offer once the first offer's channel was closed by a channel-only stop
+    reoffer = (a.action_type == "offer" and a.goal == REOFFER_GOAL and cfg.CHANNEL_OPTOUT and a.source == "agent"
+               and ctx.reoffer_ok and REOFFER_GOAL not in ctx.used_goals)
+    if a.action_type == "offer" and ctx.close_asked and not reoffer:
         return "BUY_ASK_ONCE", "buy question already asked"
     if a.action_type == "confirm_order" and (why := _order_violation(a, ctx, cfg)):
         return "ORDER", why
