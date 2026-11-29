@@ -424,3 +424,12 @@ async def test_an_old_no_or_maybe_blocks_the_reoffer_even_on_an_open_status(env,
         env.conn.execute("update events set payload = jsonb_set(payload, '{signal,intent}', to_jsonb(%s::text))"
                          " where event_id = 'e3'", (intent,))
         assert status(env) == "offered" and not await db.reoffer_ok(conn, "L1")
+
+
+@pytest.mark.parametrize("tail", [", not now.", ", şimdilik düşünmüyorum.", ", vazgeçiyorum."])
+async def test_a_not_now_inside_the_stop_blocks_the_reoffer(env, tail):
+    await lead_010(env, NEUTRAL[0])
+    async with env.pool.connection() as conn:
+        assert await db.reoffer_ok(conn, "L1")
+        n = env.conn.execute("update events set text = %s where text = %s", (STOP_HERE[:-1] + tail, STOP_HERE)).rowcount
+        assert n >= 1 and not await db.reoffer_ok(conn, "L1")

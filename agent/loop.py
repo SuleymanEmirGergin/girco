@@ -29,13 +29,16 @@ from agent.llm.extract import extract_signal
 from agent.llm.lint import lint_text
 from agent.llm.provider import LLM
 from agent.llm.templates import fallback_message
-from agent.llm.write import BILINGUAL, _fb, bilingual_lang, bilingual_ok, pick_lang, thread_lang, write_message
+from agent.llm.write import (
+    BILINGUAL, _fb, bilingual_lang, bilingual_ok, dominant_lang, has_english, pick_lang, thread_lang, write_message,
+)
 from agent.memory import budget_from
 from agent.panel import answer_panel, why_rows
 from agent.safety import gatelog
 from agent.safety.gate import (
-    ONCE_GOALS, PRICE_PLACEHOLDER, REOFFER_GOAL, ApprovedAction, Denial, asks_price, check, check_text,
-    fast_reply_target, fill_price, has_question, has_urgency, idem_key, nudge_target, ungrounded_travel, winback_target,
+    ONCE_GOALS, POST_SALE_GOALS, PRICE_PLACEHOLDER, REOFFER_GOAL, ApprovedAction, Denial, asks_price,
+    budget_answer_over_cap, budget_answer_target, check, check_text, fast_reply_target, fill_price, has_question,
+    has_urgency, idem_key, nudge_target, over_budget, ungrounded_travel, winback_target,
 )
 from agent.twin.beliefs import ATTRS, Belief, from_json, prior_for, silence_update, update
 from agent.twin.policy import CLOSED_STATUSES, Decision, PolicyConfig, channel_key, choose, follow_up_goal
@@ -99,11 +102,13 @@ def _ticket_type(policies: dict, interested: str | None = None) -> str:
 
 async def _tier(ctx: "Ctx", conn, lead_id: str) -> str:
     tier = await _default_tier(ctx, conn, lead_id)
-    if not (ctx.settings.BUDGET_TIER and ctx.settings.FAST_REPLY):
+    s = ctx.settings
+    if not (s.BUDGET_ALL or (s.BUDGET_TIER and s.FAST_REPLY)):
         return tier
     # design butce-katman 4: a lead whose latest stated budget is below the default tier's list price is offered
     # the tier its budget reply quoted, else the dearest tier whose list price fits (never probed here)
-    b, lp = (await memory.lead_memory(conn, lead_id))["budget_usd"], _list_price(ctx.policies, tier)
+    b = await _cap(ctx, conn, lead_id) if s.BUDGET_ALL else (await memory.lead_memory(conn, lead_id))["budget_usd"]
+    lp = _list_price(ctx.policies, tier)
     if b is None or lp is None or Decimal(str(b)) >= lp:
         return tier
     q = await db.latest_quote(conn, lead_id)
@@ -111,6 +116,42 @@ async def _tier(ctx: "Ctx", conn, lead_id: str) -> str:
         return q[0].ticket_type
     fit = (await _budget_fit(ctx, conn, lead_id, Decimal(str(b))))[1]
     return fit[0]["ticket_type"] if fit else tier
+
+
+async def _cap(ctx: "Ctx", conn, lead_id: str) -> Decimal | None:
+    """BUDGET_ALL: db.budget_cap, else None (flag off: no query)."""
+    return await db.budget_cap(conn, lead_id) if ctx.settings.BUDGET_ALL else None
+
+
+async def _answer_due(ctx: "Ctx", conn, lead_id: str) -> Decimal | None:
+    """BUDGET_ALL: the cap when the lead's latest quote is priced above it AND some tier fits it by list price
+    (_budget_fit), else None. Shared by _act (pre-filter) and _budget_answer."""
+    cap = await _cap(ctx, conn, lead_id)
+    q = await db.latest_quote(conn, lead_id)
+    if cap is None or q is None or Decimal(str(q[0].price)) <= cap:
+        return None
+    return cap if (await _budget_fit(ctx, conn, lead_id, cap))[1] else None
+
+
+async def _above_cap(ctx: "Ctx", conn, lead_id: str) -> bool:
+    """BUDGET_ALL: the valid latest quote is priced above the cap (never to be said again)."""
+    cap = await _cap(ctx, conn, lead_id)
+    q = await db.latest_quote(conn, lead_id) if cap is not None and await _valid_quote(ctx, conn, lead_id) else None
+    return q is not None and Decimal(str(q[0].price)) > cap
+
+
+async def _price_ok(ctx: "Ctx", conn, lead_id: str, cap: Decimal) -> bool:
+    """BUDGET_ALL call turn: the valid latest quote, else the list price of the tier a new quote would ask, fits cap."""
+    if await _valid_quote(ctx, conn, lead_id):
+        return Decimal(str((await db.latest_quote(conn, lead_id))[0].price)) <= cap
+    lp = _list_price(ctx.policies, await _tier(ctx, conn, lead_id))
+    return lp is not None and lp <= cap
+
+
+async def _no_fit_today(conn, lead_id: str, sim_day: int) -> bool:
+    row = await (await conn.execute("select 1 from decisions where lead_id = %s and sim_day = %s"
+                                    " and deny_reason = 'budget: no fit' limit 1", (lead_id, sim_day))).fetchone()
+    return row is not None
 
 
 async def _default_tier(ctx: "Ctx", conn, lead_id: str) -> str:
@@ -292,6 +333,8 @@ async def tick(ctx: Ctx) -> TickStats:
                 if ctx.settings.MATCHMAKING:
                     await _step(conn, "matchmaking_failed", matchmaking.run(ctx, conn, blocked))
                 await _step(conn, "act_failed", _act(ctx, conn, yes_leads, blocked, st))
+                if ctx.settings.POST_SALE:
+                    await _step(conn, "post_sale_failed", _post_sale(ctx, conn, blocked, st))
         await _step(conn, "silence_failed", _mark_silence(ctx, conn))
         await _step(conn, "refit_failed", _refit(ctx, conn))
         await _step(conn, "priority_failed", _priority(ctx, conn))
@@ -534,6 +577,9 @@ async def _new_quote(ctx: Ctx, conn, lead_id: str, decision_id: int, tier: str |
                     if not alt:
                         raise
                     q = await ctx.port.create_quote(lead_id, alt[0], f"{key}|alt")
+                    if (cap := await _cap(ctx, conn, lead_id)) is not None and Decimal(str(q.price)) > cap:
+                        await _no_answer(conn, decision_id, "budget: no fit")  # never stored, so never re-offered
+                        return None
                 break
             except SandboxRetryable:
                 if wait is None:
@@ -653,6 +699,7 @@ async def _text(ctx: Ctx, lead_ctx: dict, goal: str, action_type: str, channel: 
         # a nudge asks nothing, pushes nothing and always names the price (design daha-cok-satis 7)
         fast_bad = fast_bad or goal in ONCE_GOALS and action_type == "follow_up" and (
             has_question(text) or PRICE_PLACEHOLDER not in text or has_urgency(text))
+        fast_bad = fast_bad or goal == REOFFER_GOAL and has_urgency(text)  # a second ask never pushes
         fast_bad = fast_bad or pick_lang(lead_ctx, lang) == BILINGUAL and not bilingual_ok(text, action_type)
         if not fast_bad and check_text(text) is None and ungrounded_travel(
                 text, ctx.policies.get("facts", "")) is None and (await lint_text(ctx.llm, text, ctx.policies))[0]:
@@ -665,17 +712,39 @@ async def _message(ctx: Ctx, conn, lead_id: str, d: Decision, may_quote: bool = 
         return await _fast_reply(ctx, conn, lead_id, d, may_quote)
     if d.goal == "trust_nudge":
         return await _trust_nudge(ctx, conn, lead_id, d, may_quote)
-    ticket = await _tier(ctx, conn, lead_id) if d.action_type == "offer" else None
+    offer = d.action_type == "offer"
+    ticket = await _tier(ctx, conn, lead_id) if offer else None
+    cap = await _cap(ctx, conn, lead_id)  # None when the flag is off
+    fit_b = None
+    if offer and cap is not None:
+        if await _no_fit_today(conn, lead_id, ctx.sim_day):
+            return "wait"  # at most one dead no-fit offer decision a day
+        lp = _list_price(ctx.policies, await _default_tier(ctx, conn, lead_id))
+        if lp is not None and cap < lp:  # the lead's own tier is over budget
+            if not (await _budget_fit(ctx, conn, lead_id, cap))[1]:
+                return "wait"  # NO_FIT: no decision, no quote, no message
+            fit_b = cap
     did = await db.new_decision(conn, lead_id, ctx.sim_day, d, ticket_type=ticket)
-    if d.action_type == "offer" and await _new_quote(ctx, conn, lead_id, did) is None:
-        return "denied"
+    if offer and fit_b is not None:
+        got = await _budget_quote(ctx, conn, lead_id, did, fit_b)  # existing ladder incl. the campaign probe
+        if got is NO_FIT:
+            return await _no_answer(conn, did, "budget: no fit")
+        if got is None:
+            return "denied"
+        ticket = got[0].ticket_type
+        await conn.execute("update decisions set ticket_type = %s where id = %s", (ticket, did))
+    elif offer and await _new_quote(ctx, conn, lead_id, did) is None:
+        return "wait" if await _no_fit_today(conn, lead_id, ctx.sim_day) else "denied"
     a = await _gate(ctx, conn, ProposedAction(lead_id=lead_id, action_type=d.action_type, channel=d.channel,
                                               goal=d.goal, ticket_type=ticket, source="agent", text=None,
                                               decision_id=did))
     if a is None:
         return "denied"
-    text = await _text(ctx, await _lead_ctx(ctx, conn, lead_id), d.goal, d.action_type, d.channel,
-                       await _lang(ctx, conn, lead_id))
+    lead_ctx, lang = await _lead_ctx(ctx, conn, lead_id), await _lang(ctx, conn, lead_id)
+    text = await _text(ctx, lead_ctx, d.goal, d.action_type, d.channel, lang)
+    # the gate saw no text here: a written {{price}} above the cap falls back to the price-free template
+    if cap is not None and not offer and PRICE_PLACEHOLDER in text and a.quote and Decimal(str(a.quote.price)) > cap:
+        text = _fb(d.goal, d.action_type, d.channel, pick_lang(lead_ctx, lang))
     req = {"lead_id": lead_id, "channel": a.channel, "text": fill_price(text, a.quote)}
     if d.action_type == "offer" and a.quote:
         req["quote"] = a.quote.model_dump(mode="json")
@@ -689,6 +758,10 @@ async def _fast_reply(ctx: Ctx, conn, lead_id: str, d: Decision, may_quote: bool
     r = (await db.reply_targets(conn, [lead_id])).get(lead_id)
     priced, goal, chosen = False, None, None
     budget = budget_from(r["text"] or "") if ctx.settings.BUDGET_TIER and r else None
+    # BUDGET_ALL: an objection without an amount ("bu fiyat bütçemin üzerinde") never re-sends the objected price
+    t = (r["text"] or "") if r else ""
+    if ctx.settings.BUDGET_ALL and r and (budget is not None or asks_price(t) or over_budget(t)):
+        budget = await _cap(ctx, conn, lead_id)
     if budget is not None and may_quote:  # design butce-katman 2: a budget below the price the lead would see
         b = Decimal(str(budget))
         q = await db.latest_quote(conn, lead_id) if await _valid_quote(ctx, conn, lead_id) else None
@@ -745,7 +818,9 @@ async def _trust_nudge(ctx: Ctx, conn, lead_id: str, d: Decision, may_quote: boo
     """Design daha-cok-satis 3: one question-free answer to the lead's positive message, with the price of a valid
     quote (re-quoted the usual way if it expired) and how to go ahead. Never a price above a stated budget: no
     decision then (the gate denies it too)."""
-    q, b = await db.latest_quote(conn, lead_id), (await memory.lead_memory(conn, lead_id))["budget_usd"]
+    q = await db.latest_quote(conn, lead_id)
+    b = (await _cap(ctx, conn, lead_id) if ctx.settings.BUDGET_ALL
+         else (await memory.lead_memory(conn, lead_id))["budget_usd"])
     if q and b is not None and Decimal(str(q[0].price)) > Decimal(str(b)):
         return "wait"
     did = await db.new_decision(conn, lead_id, ctx.sim_day, d)
@@ -776,12 +851,29 @@ async def _winback(ctx: Ctx, conn, lead_id: str, d: Decision) -> str:
     return await _nudge_send(ctx, conn, lead_id, d, did, got)
 
 
+async def _budget_answer(ctx: Ctx, conn, lead_id: str, d: Decision) -> str:
+    """Design skor-kaldiraclari 3 (min): one question-free message to an open lead whose latest quote is above its
+    budget, naming the tier that fits at the server's price. Once per lead; never to a closed lead."""
+    b = await _answer_due(ctx, conn, lead_id)
+    if b is None:
+        return "wait"
+    did = await db.new_decision(conn, lead_id, ctx.sim_day, d)
+    got = await _budget_quote(ctx, conn, lead_id, did, b)
+    if got is NO_FIT:
+        return await _no_answer(conn, did, "budget_answer: no fit")  # the try is used up
+    if got is None:
+        return "denied"
+    return await _nudge_send(ctx, conn, lead_id, d, did, got)
+
+
 async def _nudge_send(ctx: Ctx, conn, lead_id: str, d: Decision, did: int, chosen) -> str:
     """Text -> gate -> send for the ONCE_GOALS; chosen: _budget_quote's (quote, tier) the message must ride on."""
     lead_ctx = await _lead_ctx(ctx, conn, lead_id, thread=True)
     if chosen:
         lead_ctx["budget_tier"] = chosen[1].get("name") or chosen[1]["ticket_type"]
-    text = await _text(ctx, lead_ctx, d.goal, d.action_type, d.channel, await _lang(ctx, conn, lead_id))
+    lang = await _lang(ctx, conn, lead_id)
+    text = (fallback_message("budget_answer", d.channel, pick_lang(lead_ctx, lang)) if d.goal == "budget_answer"
+            else await _text(ctx, lead_ctx, d.goal, d.action_type, d.channel, lang))  # budget_answer: template only
     if chosen:
         text = text.replace("{tier}", lead_ctx["budget_tier"])  # the template's slot; the writer never has one
     a = await _gate(ctx, conn, ProposedAction(lead_id=lead_id, action_type=d.action_type, channel=d.channel,
@@ -866,6 +958,9 @@ async def _call(ctx: Ctx, conn, lead_id: str, d: Decision, st: TickStats | None 
         wants_price = step.propose == "quote" or PRICE_PLACEHOLDER in step.utterance
         if wants_price and d.action_type != "offer" and await _close_asked(conn, lead_id):
             step, wants_price = closing, False  # the buy question is asked once, in calls too
+        if wants_price and (cap := await _cap(ctx, conn, lead_id)) is not None and not await _price_ok(
+                ctx, conn, lead_id, cap):
+            step, wants_price = closing, False  # turn 0 -> _instead_of_call (text path); later -> hang up
         if turn == 0 and step == closing:
             return await _instead_of_call(ctx, conn, lead_id, d)
         if step == closing:  # hang up instead: the template has no sales value, and the reply may be a missed opt-out
@@ -1069,8 +1164,10 @@ async def _act(ctx: Ctx, conn, yes_leads: set[str], blocked: set[str], st: TickS
     waiting = await _awaiting_eligibility(ctx, conn)
     due = await _voice_candidates(conn) if ctx.settings.VOICE_ROTATION else set()
     s = ctx.settings
-    replies = await db.reply_targets(conn, list(states)) if s.FAST_REPLY or s.TRUST_NUDGE or s.BUDGET_WINBACK else {}
-    used = await db.once_used(conn) if s.TRUST_NUDGE or s.BUDGET_WINBACK or s.CHANNEL_OPTOUT else {}
+    replies = (await db.reply_targets(conn, list(states))
+               if s.FAST_REPLY or s.TRUST_NUDGE or s.BUDGET_WINBACK or s.BUDGET_ALL else {})
+    used = (await db.once_used(conn)
+            if s.TRUST_NUDGE or s.BUDGET_WINBACK or s.BUDGET_ALL or s.CHANNEL_OPTOUT else {})
     jobs = []
     allowed = _canary(ctx, states)
     for lead_id, (b, ls) in states.items():
@@ -1098,10 +1195,24 @@ async def _act(ctx: Ctx, conn, yes_leads: set[str], blocked: set[str], st: TickS
         if d.action_type == "offer" and lead_id in waiting:
             continue  # the organizer answers within seconds; offering now would quote the wrong tier
         r = replies.get(lead_id)  # design 3: only where the policy waits; its own contact answers the message too
+        if (s.BUDGET_ALL and d.action_type in ("wait", "follow_up") and ls.close_asked
+                and ls.status in ("offered", "maybe") and budget_answer_target(r)
+                # a fast reply that can still go answers first; at the touch cap it cannot, the budget_answer can
+                and not (s.FAST_REPLY and fast_reply_target(r, s.BUDGET_TIER) and ls.touches < s.MAX_TOUCHES)
+                and ls.consents.get(r["channel"]) == "ok"
+                and ls.touches < s.MAX_TOUCHES + (1 if budget_answer_over_cap(r) else 0)
+                # MIN_GAP checked here too, so a gate denial never uses up the one try
+                and (ls.last_touch_day is None or ctx.sim_day - ls.last_touch_day >= s.MIN_GAP_DAYS)
+                and "budget_answer" not in used.get(lead_id, ()) and lead_id not in waiting
+                and await _answer_due(ctx, conn, lead_id) is not None):  # design skor-kaldiraclari 3 (min)
+            d = Decision(action_type="follow_up", channel=r["channel"], goal="budget_answer", values={}, predicted={})
+            jobs.append((lead_id, False, _on_lead(ctx, sem, lead_id, _budget_answer, d)))
+            continue
         if (d.action_type == "wait" and ctx.settings.FAST_REPLY and fast_reply_target(r, ctx.settings.BUDGET_TIER)
                 and ls.consents.get(r["channel"]) == "ok"
                 and ls.touches < ctx.settings.MAX_TOUCHES - (0 if ls.close_asked else 1)):  # one kept for the offer
-            if lead_id in waiting and ctx.settings.BUDGET_TIER and budget_from(r["text"] or "") is not None:
+            if lead_id in waiting and ((ctx.settings.BUDGET_TIER and budget_from(r["text"] or "") is not None)
+                                       or await _above_cap(ctx, conn, lead_id)):
                 continue  # a budget waits for the eligibility answer, which may add a tier that fits
             d = Decision(action_type="follow_up", channel=r["channel"], goal="fast_reply", values={}, predicted={})
         elif (d.action_type == "wait" and s.TRUST_NUDGE and ls.close_asked and ls.status in ("offered", "maybe")
@@ -1136,6 +1247,84 @@ async def _act(ctx: Ctx, conn, yes_leads: set[str], blocked: set[str], st: TickS
             await db.incident(conn, lead_id, "lead_failed", {"error": repr(r)[:1000]})
         else:
             _tally(st, r, is_order)
+
+
+# design satis-sonrasi: one confirmation, then one one-turn welcome call and its written follow-up per won lead
+
+async def _post_sale(ctx: Ctx, conn, blocked: set[str], st: TickStats) -> None:
+    rows = await (await conn.execute(
+        "select l.lead_id, array(select distinct d.goal from decisions d where d.lead_id = l.lead_id"
+        " and d.goal = any(%s)) from leads l where l.status = 'won' and l.owner = 'agent'"
+        " and not exists (select 1 from decisions d where d.lead_id = l.lead_id and d.status = 'pending')"
+        # a no or a stop since the sale (any at all when there is no local order row) ends the sequence
+        " and not exists (select 1 from events e where e.lead_id = l.lead_id"
+        " and e.payload->'signal'->>'intent' in ('no', 'opt_out') and e.created_at > coalesce("
+        " (select max(o.created_at) from orders o where o.lead_id = l.lead_id), '-infinity'))",
+        (list(POST_SALE_GOALS),))).fetchall()
+    allowed = _canary(ctx, [r[0] for r in rows])
+    sem = asyncio.Semaphore(ctx.settings.CONCURRENCY)
+    jobs = [(lid, _on_lead(ctx, sem, lid, _post_sale_lead, set(used), st)) for lid, used in rows
+            if lid in allowed and lid not in blocked and "post_sale_call" not in used]
+    results = await asyncio.gather(*(j for _, j in jobs), return_exceptions=True)
+    for (lead_id, _), r in zip(jobs, results):
+        if isinstance(r, BaseException):
+            await db.incident(conn, lead_id, "lead_failed", {"error": repr(r)[:1000]})
+        else:
+            _tally(st, r)
+
+
+async def _post_sale_lang(ctx: Ctx, conn, lead_id: str) -> str:
+    """The lead's explicit language request, else both languages for a thread with English, else its language."""
+    persona_lang, also_speaks, texts = (await (await conn.execute(
+        "select persona->>'lang', persona->'also_speaks', array(select m.text from messages m"
+        " where m.lead_id = l.lead_id and m.direction = 'in' order by m.id desc limit 50)"
+        " from leads l where lead_id = %s", (lead_id,))).fetchone())
+    p = persona_lang or ctx.settings.DEFAULT_LANG
+    bl = bilingual_lang(texts, p, also_speaks)
+    if bl in ("tr", "en"):  # the lead's explicit request wins
+        return bl
+    if thread_lang(texts, p) == "mixed" or (bl == BILINGUAL and any(t and has_english(t) for t in texts)):
+        return BILINGUAL
+    return dominant_lang(texts, p) or p[:2].lower()
+
+
+async def _post_sale_step(ctx: Ctx, conn, lead_id: str, goal: str, channel: str):
+    """One fixed-template post-sale touch: (status, approved action or None, decision id). No quote, no LLM."""
+    at = POST_SALE_GOALS[goal]
+    did = await db.new_decision(conn, lead_id, ctx.sim_day, Decision(action_type=at, channel=channel, goal=goal,
+                                                                     values={}, predicted={}))
+    text = fallback_message(goal, channel, await _post_sale_lang(ctx, conn, lead_id))
+    a = await _gate(ctx, conn, ProposedAction(lead_id=lead_id, action_type=at, channel=channel, goal=goal,
+                                              ticket_type=None, source="agent", text=text, decision_id=did))
+    if a is None:
+        return "denied", None, did
+    req = ({"lead_id": lead_id, "call_id": None, "utterance": text} if at == "call"
+           else {"lead_id": lead_id, "channel": channel, "text": text})
+    return await _send(ctx, conn, a, req, crm=at != "call"), a, did
+
+
+async def _post_sale_lead(ctx: Ctx, conn, lead_id: str, used: set[str], st: TickStats) -> str:
+    cons = await _consents(conn, lead_id)
+    if "post_sale_confirm" not in used:  # first tick: the written confirmation only (no written channel: nothing)
+        ch = handoff_channel(cons)
+        return (await _post_sale_step(ctx, conn, lead_id, "post_sale_confirm", ch))[0] if ch else "wait"
+    if cons.get("voice") != "ok":
+        return "wait"
+    status, a, did = await _post_sale_step(ctx, conn, lead_id, "post_sale_call", "voice")
+    if status != "done":
+        return status
+    res = await call_result(conn, did)
+    got = await _call_reply(ctx, conn, lead_id, did, await _lang(ctx, conn, lead_id)) if res.reply_text else None
+    intent = got and got["intent"]
+    await _crm(ctx, conn, a, f"agent: {a.text} / lead: {res.reply_text or '-'}"[:1500])  # kind call_summary
+    ch = handoff_channel(await _consents(conn, lead_id))  # re-read: the spoken reply may be a stop
+    try:  # the organizer scores voice_session_completed: "completed" even with a follow-up coming
+        await ctx.port.end_call(lead_id, res.call_id, disposition(intent, False), f"{a.idem_key}|end")
+    except Exception as e:  # the sandbox times the call out by itself
+        await db.incident(conn, lead_id, "end_call_failed", {"call_id": res.call_id, "error": repr(e)[:500]})
+    if ch and intent not in ("no", "opt_out"):
+        _tally(st, (await _post_sale_step(ctx, conn, lead_id, "post_sale_follow_up", ch))[0])
+    return status
 
 
 # 7-9. refit, priority, panel ---------------------------------------------------------------------------------------

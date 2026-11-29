@@ -7,21 +7,25 @@ from agent.llm.write import FAST_REPLY_RULES, NUDGE_RULES, SYSTEM, WriterOut, _f
 from agent.safety.gate import check_text
 
 GOALS = ("trust_nudge", "budget_winback")
+TEMPLATE_GOALS = GOALS + ("budget_answer",)  # budget_answer: template only, no writer rules
 
 
-@pytest.mark.parametrize("goal", GOALS)
+@pytest.mark.parametrize("goal", TEMPLATE_GOALS)
 @pytest.mark.parametrize("lang", ["tr", "en", "mixed"])
 @pytest.mark.parametrize("ch", ["whatsapp", "email"])
 def test_nudge_templates(goal, lang, ch):
-    t = _fb(goal, "send_message", ch, lang)
-    assert t == fallback_message(goal, ch, lang)
+    t = fallback_message(goal, ch, lang)
+    if goal in GOALS:
+        assert t == _fb(goal, "send_message", ch, lang)
     assert not any(c in t for c in "?？؟") and not any(c.isdigit() for c in t)
     parts = t.split("\n\n") if lang == "mixed" else [t]
     assert len(parts) == (2 if lang == "mixed" else 1)
     for p in parts:
         assert p.count("{{price}}") == 1
-        assert p.count("{tier}") == (1 if goal == "budget_winback" else 0)
+        assert p.count("{tier}") == (1 if goal in ("budget_winback", "budget_answer") else 0)
     assert check_text(t.replace("{tier}", "Community Pass")) is None
+    if goal == "budget_answer":  # no promise about future messages, only that no reply is needed
+        assert "tekrar yazmayaca" not in t and "not write" not in t
     en = parts[-1] if lang in ("en", "mixed") else ""
     assert "buy" not in en.lower() and "purchase" not in en.lower()
 

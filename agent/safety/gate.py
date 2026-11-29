@@ -1,7 +1,7 @@
 """Deterministic safety gate: the only place that can build an ApprovedAction. The LLM cannot pass it.
 
 Rules run in a fixed order and the first violation wins: KILL, LEAD_STATE, CONSENT, TOUCH_CAP, MIN_GAP,
-FAST_REPLY, NUDGE, BUY_ASK_ONCE, ORDER, TEXT. When in doubt it blocks.
+FAST_REPLY, NUDGE, POST_SALE, BUY_ASK_ONCE, BUDGET, ORDER, TEXT. When in doubt it blocks.
 
 GateContext fields the loop must fill for orders and calls:
   last_inbound["received_at"]  when the yes was recorded (events.created_at, or the call reply's messages.created_at)
@@ -16,6 +16,12 @@ ONCE_GOALS follow_ups (NUDGE), each at most once per lead (used_goals): with TRU
 positive message (nudge_target) on its channel and skips MIN_GAP; with BUDGET_WINBACK a budget_winback to a refused lead
 after a soft refusal (winback_target) is the only action LEAD_STATE lets through, obeys MIN_GAP, and its quote must be
 within budget_usd. Both need {{price}} with a valid quote and carry no question or urgency word.
+
+With BUDGET_ALL no agent action naming a price (offer or {{price}}; confirm_order excepted) may carry a latest quote
+above budget_cap (BUDGET), and one budget_answer (an ONCE_GOALS follow_up, same text rules) may reach an open lead,
+as the one touch over MAX_TOUCHES when it answers an unanswered budget or over-budget message (budget_answer_over_cap).
+With POST_SALE a won lead gets the POST_SALE_GOALS touches, each once (used_goals), exempt from TOUCH_CAP and MIN_GAP;
+nothing else passes LEAD_STATE for it.
 """
 import copy
 import hashlib
@@ -144,10 +150,26 @@ def fast_reply_target(r: dict | None, budget: bool = False) -> bool:
         or (budget and r["intent"] in ("question", "maybe", "other") and budget_from(r["text"] or "") is not None))
 
 
-# design 2026-11-29 daha-cok-satis: lifetime once-per-lead follow_up goals (TRUST_NUDGE, BUDGET_WINBACK)
+# design 2026-11-29 daha-cok-satis: lifetime once-per-lead follow_up goals (TRUST_NUDGE, BUDGET_WINBACK, BUDGET_ALL)
 # reoffer_switch (CHANNEL_OPTOUT): the one extra offer after the first one's channel was closed by a channel-only stop
 REOFFER_GOAL = "reoffer_switch"
-ONCE_GOALS = ("trust_nudge", "budget_winback", REOFFER_GOAL)
+ONCE_GOALS = ("trust_nudge", "budget_winback", "budget_answer", REOFFER_GOAL)
+# design 2026-11-29 satis-sonrasi: goal -> the only action type it may use; each at most once per won lead
+POST_SALE_GOALS = {"post_sale_confirm": "follow_up", "post_sale_call": "call", "post_sale_follow_up": "follow_up"}
+
+# design skor-kaldiraclari 3: the lead says the price heard is above its budget (with or without an amount)
+# negated or asked ("pahalı değil", "pahalı mı", "bütçemi aşmıyor", "not too expensive") is not an objection
+_NOT_ASKED = r"\b(?!\s+(?:degil|mi|mu)\b)"
+_OVER_BUDGET_RE = re.compile(
+    rf"\bbutce\w*\s+(?:\w+\s+){{0,2}}?(?:(?:uzerinde|ustunde|disinda){_NOT_ASKED}|as(?:iyor|ti|ar|acak)\w*"
+    rf"|yetm(?:iyor|ez|edi)\w*)\b|\bpahali\w*{_NOT_ASKED}|\bfazla\s+geldi\b"
+    r"|(?<!not )\b(?:over|above|beyond|out\s+of|outside)\s+(?:my\s+|our\s+)?budget\b|(?<!not )\btoo\s+expensive\b"
+    r"|\bcan(?:'|no)?t\s+afford\b")
+
+
+def over_budget(text: str | None) -> bool:
+    return bool(_OVER_BUDGET_RE.search(_norm(text or "")))
+
 
 # no "honest*"/"dürüst*": "honestly, this is spam" is not praise
 _POSITIVE_RE = _word_re(["güven ver*", "içim rahat*", "rahatla*", "teşekkür*", "sağ ol*", "memnun*",
@@ -189,8 +211,8 @@ _BUY_NO_RE = _word_re(["hayır", "istemiyorum", "istemiyoruz", "istemem", "ilgil
                        "not interested", "no thanks", "no thank you", "not for me", "i'll pass", "i will pass",
                        "don't want", "do not want"])
 # a not-now or soft no, whatever intent the extractor gave it: no re-offer (bare "for now" / "şimdilik" stays neutral)
-_NOT_NOW_RE = _word_re(["düşünmüyorum", "karar vermeyeceğim", "almayacağım", "almayacağız", "vazgeç*", "istemiyorum",
-                        "not now", "not yet", "skip", "i'll pass", "not interested"])
+_REOFFER_NOT_NOW_RE = _word_re(["düşünmüyorum", "karar vermeyeceğim", "almayacağım", "almayacağız", "vazgeç*",
+                                "istemiyorum", "not now", "not yet", "skip", "i'll pass", "not interested"])
 _CHANNEL_RE = {
     "email": re.compile(r"\be-?\s?(?:posta|mail)\w*|\bmail\w*|\binbox\b"),
     "whatsapp": re.compile(r"\bwhats?\s?app\w*|\bwp\b|\bsms\w*|\btext(?:ing|ed|s)?\b"),
@@ -243,6 +265,27 @@ def winback_target(r: dict | None) -> bool:
             and bool(_SOFT_REFUSAL_RE.search(t)) and not _HARD_REFUSAL_RE.search(t) and not _OPT_OUT_RE.search(t))
 
 
+def budget_answer_over_cap(r: dict | None) -> bool:
+    """The one budget_answer may be the touch after MAX_TOUCHES: the lead's latest written message, still unanswered,
+    states a budget amount or calls the price over budget (BUDGET_ALL). Pure; _act and the gate use it."""
+    return bool(r) and not r["answered"] and (budget_from(r["text"] or "") is not None or over_budget(r["text"]))
+
+
+# a soft "not now" whatever its intent label: the lead asked for time, so no budget_answer (no bare "pass": tier names)
+_NOT_NOW_RE = _word_re(["şimdilik", "şu an", "henüz", "düşünmüyorum", "karar vermeyeceğim", "almayacağım",
+                        "almayacağız", "vazgeç*", "for now", "not now", "not yet", "skip"])
+
+
+def budget_answer_target(r: dict | None) -> bool:
+    """The lead's last written message leaves the door open: no refusal/yes/opt-out intent, no hard-refusal,
+    negative, not-now or opt-out word (BUDGET_ALL). Not tied to 'answered': the trigger is the over-budget quote.
+    Pure."""
+    t = _norm(r["text"] or "") if r else ""
+    return (bool(r) and r["channel"] in FAST_REPLY_CHANNELS and r["intent"] in ("maybe", "other", "question")
+            and not _HARD_REFUSAL_RE.search(t) and not _NEGATIVE_RE.search(t) and not _OPT_OUT_RE.search(t)
+            and not _NOT_NOW_RE.search(t))
+
+
 class FrozenQuote(Quote):
     """An approval's own quote: fields cannot be reassigned and raw is a read-only deep copy."""
     model_config = ConfigDict(frozen=True)
@@ -277,6 +320,7 @@ class GateContext(BaseModel):
     used_goals: list[str] = []  # the lead's ONCE_GOALS decisions with a status (the one being gated has none yet)
     budget_usd: float | None = None  # the lead's stated USD budget (memory.lead_memory)
     reoffer_ok: bool = False  # db.reoffer_ok: the facts that allow the one REOFFER_GOAL offer
+    budget_cap: float | None = None  # BUDGET_ALL: highest price the lead may be told (db.budget_cap)
 
 
 class Denial(BaseModel):
@@ -399,8 +443,14 @@ def _violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> tuple[str,
         return "KILL", "kill file present"
     nudge = a.action_type == "follow_up" and a.goal == "trust_nudge"
     winback = a.action_type == "follow_up" and a.goal == "budget_winback"
-    # the one exception: a single budget win-back to a refused lead
-    if ctx.lead_status in CLOSED_STATES and not (
+    answer = a.action_type == "follow_up" and a.goal == "budget_answer"
+    post = a.goal in POST_SALE_GOALS
+    post_ok = (post and cfg.POST_SALE and a.source == "agent" and ctx.lead_status == "won"
+               and a.action_type == POST_SALE_GOALS[a.goal])
+    if post and not post_ok:
+        return "LEAD_STATE", "post-sale goal: flag off, lead not won, or wrong action type"
+    # the exceptions: a single budget win-back to a refused lead, and the post-sale touches to a won lead
+    if ctx.lead_status in CLOSED_STATES and not post_ok and not (
             winback and cfg.BUDGET_WINBACK and a.source == "agent" and ctx.lead_status == "refused"):
         return "LEAD_STATE", f"lead is {ctx.lead_status}"
     if a.source == "agent" and ctx.owner == "human":
@@ -412,8 +462,11 @@ def _violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> tuple[str,
     if a.channel is not None and ctx.consents.get(a.channel) != "ok":
         return "CONSENT", f"consent on {a.channel} is {ctx.consents.get(a.channel, 'missing')}"
     continuation = a.action_type == "call" and ctx.active_call_id is not None
-    if a.action_type not in NOT_A_TOUCH and not continuation:
-        if ctx.touches >= cfg.MAX_TOUCHES:
+    if a.action_type not in NOT_A_TOUCH and not continuation and not post_ok:
+        # the only TOUCH_CAP relaxation: one budget_answer, exactly one touch over, to an unanswered budget message
+        over_ok = (answer and cfg.BUDGET_ALL and a.source == "agent" and ctx.touches < cfg.MAX_TOUCHES + 1
+                   and budget_answer_over_cap(ctx.reply_to) and budget_answer_target(ctx.reply_to))
+        if ctx.touches >= cfg.MAX_TOUCHES and not over_ok:
             return "TOUCH_CAP", f"{ctx.touches} touches >= {cfg.MAX_TOUCHES}"
         # the only relaxations, both of MIN_GAP: a single follow_up right after a same-day call (the next one hits
         # MIN_GAP again), and one fast reply per unanswered inbound question on its own channel (FAST_REPLY)
@@ -430,6 +483,9 @@ def _violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> tuple[str,
                     and (ctx.budget_usd is None or q is None or Decimal(str(q.price)) <= Decimal(str(ctx.budget_usd))))
         winback_ok = (winback and cfg.BUDGET_WINBACK and same and ctx.close_asked and ctx.lead_status == "refused"
                       and "budget_winback" not in ctx.used_goals and winback_target(ctx.reply_to))
+        answer_ok = (answer and cfg.BUDGET_ALL and a.source == "agent" and same and ctx.close_asked
+                     and ctx.lead_status in ("offered", "maybe") and "budget_answer" not in ctx.used_goals
+                     and budget_answer_target(ctx.reply_to))
         gap = ctx.last_touch_day is not None and ctx.sim_day - ctx.last_touch_day < cfg.MIN_GAP_DAYS
         # a trust nudge answers the lead's own message, so it may go the same day; a win-back obeys the gap
         if gap and not (handoff or fast_ok or nudge_ok):
@@ -448,9 +504,11 @@ def _violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> tuple[str,
                 and (b := budget_from(ctx.reply_to["text"] or "")) is not None
                 and Decimal(str(q.price)) > Decimal(str(b))):
             return "FAST_REPLY", "quote price above the stated budget"
-        if (nudge and not nudge_ok) or (winback and not winback_ok):
+        if (nudge and not nudge_ok) or (winback and not winback_ok) or (answer and not answer_ok):
             return "NUDGE", "not a target, flag off, or already used"
-        if nudge or winback:
+        if answer and ctx.budget_cap is None:
+            return "NUDGE", "no budget"
+        if nudge or winback or answer:
             if a.text is None:
                 return "TEXT", "a nudge needs its text"
             if has_question(a.text):
@@ -462,11 +520,26 @@ def _violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> tuple[str,
                 return "TEXT", "a nudge needs the price placeholder and a valid quote"
             if winback and (ctx.budget_usd is None or Decimal(str(q.price)) > Decimal(str(ctx.budget_usd))):
                 return "NUDGE", "quote price above the stated budget"
+    if post_ok:
+        if a.goal in ctx.used_goals:
+            return "POST_SALE", "already sent to this lead"
+        if a.goal == "post_sale_follow_up" and ctx.last_touch_type != "call":
+            return "POST_SALE", "the follow-up goes only right after the call"
+        if a.text is None or PRICE_PLACEHOLDER in a.text:
+            return "TEXT", "a post-sale touch is a fixed text without a price"
+        if a.action_type == "follow_up" and has_question(a.text):
+            return "BUY_ASK_ONCE", "a written post-sale message carries no question"
     # the one exception: a single re-offer once the first offer's channel was closed by a channel-only stop
     reoffer = (a.action_type == "offer" and a.goal == REOFFER_GOAL and cfg.CHANNEL_OPTOUT and a.source == "agent"
                and ctx.reoffer_ok and REOFFER_GOAL not in ctx.used_goals)
     if a.action_type == "offer" and ctx.close_asked and not reoffer:
         return "BUY_ASK_ONCE", "buy question already asked"
+    # design skor-kaldiraclari 3: the agent never names a price above the lead's budget or a price it called too high
+    if (cfg.BUDGET_ALL and a.source == "agent" and a.action_type != "confirm_order" and ctx.budget_cap is not None
+            and (a.action_type == "offer" or PRICE_PLACEHOLDER in (a.text or ""))
+            and ctx.latest_quote is not None
+            and Decimal(str(ctx.latest_quote.price)) > Decimal(str(ctx.budget_cap))):
+        return "BUDGET", "quote price above the lead's budget"
     if a.action_type == "confirm_order" and (why := _order_violation(a, ctx, cfg)):
         return "ORDER", why
     if a.text is not None and (d := check_text(a.text)):
