@@ -5,7 +5,7 @@ import pytest
 
 from agent.contracts import AttrSignal, Signal
 from agent.twin.beliefs import ATTRS
-from agent.llm.brief import BriefOut, handoff_brief
+from agent.llm.brief import _EMPTY, BriefOut, _fallback, handoff_brief
 from agent.llm.call import CallStep, call_step
 from agent.llm.extract import extract_signal
 from agent.llm.lint import LintOut, lint_text
@@ -41,7 +41,7 @@ async def test_budget_exhausted_falls_back(adb_conn):
     assert await write_message(llm, "offer", "offer", {}, "email", "tr") == fallback_message("offer", "email", "tr")
     assert await lint_text(llm, "hi", {}) == (True, [])
     assert (await call_step(llm, [], {}, "tr")).propose == "end"
-    assert await handoff_brief(llm, {"motivation": "investor"}) == "motivation: investor"
+    assert await handoff_brief(llm, {"motivation": "investor"}) == "Motivasyon: yatırımcılarla tanışmak"
     assert (await idea_features(llm, "x")).price_usd is None
     assert await objections(llm, "x", ["a"]) == []
     assert c.calls == []
@@ -260,3 +260,24 @@ def test_call_handoff_follow_up_falls_back_to_the_handoff_template():
     for lang in ("tr", "en"):
         assert _fb("call_handoff", "follow_up", "whatsapp", lang) == fallback_message("call_handoff", "whatsapp", lang)
         assert _fb("investor", "follow_up", "whatsapp", lang) == fallback_message("follow_up", "whatsapp", lang)
+
+
+def test_fallback_full_context():
+    ctx = {"lead_id": "L1", "motivation": "tr_entry", "obstacle": "budget",
+           "consent": {"voice": "ok", "whatsapp": "opted_out"}, "top_objection": "  Fiyat biraz\npahalı geldi ",
+           "do_not_say": ["guaranteed", "100% refund"]}
+    assert _fallback(ctx) == ("Motivasyon: Türkiye pazarına girmek\nEngel: bütçe\nİzinler: sesli ✓, WhatsApp ✗, e-posta ?\n"
+                              "Son mesajı: “Fiyat biraz pahalı geldi”\nSöylenmeyecekler: guaranteed; 100% refund")
+
+
+def test_fallback_unknown_value_passes_through_and_empty_cases():
+    assert _fallback({"motivation": "vip"}) == "Motivasyon: vip"
+    assert _fallback({"lead_id": "L1", "top_objection": "", "do_not_say": []}) == _EMPTY
+    assert _fallback({}) == _EMPTY
+    assert _fallback({"consent": {}}) == "İzinler: sesli ?, WhatsApp ?, e-posta ?"
+
+
+def test_fallback_truncates_long_objection():
+    out = _fallback({"top_objection": "x" * 300})
+    assert out.endswith("…”")
+    assert len(out.split("“")[1].rstrip("”").rstrip("…")) == 200
