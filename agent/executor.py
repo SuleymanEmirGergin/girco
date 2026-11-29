@@ -7,7 +7,8 @@ The sandbox dedups by key, so a resend after a crash between send and commit is 
 Every send (first, retry, resume) runs in one transaction. An update claims the row (pending and due) and its
 row lock, held until commit, makes a second dispatcher of the same row wait and then find it finished or not due.
 The lead row is locked too, and the current safety state is re-checked: lead closed, consent on the effective
-channel not 'ok', or an agent decision on a human-owned lead → denied as stale_approval, no send; KILL file →
+channel not 'ok', or an agent decision on a human-owned lead → denied as stale_approval, no send (the one closed
+lead let through is a refused one's budget_winback follow_up, which reopens it as 'offered' when done); KILL file →
 rolled back, row stays pending; confirm_order whose quote expired by today → denied as stale_quote. Decisions of
 one lead are therefore sent one after another: after a 403/422 freezes the lead, its other pending decisions are
 denied, not sent. Any non-sandbox exception from the port counts as a retryable attempt. Use autocommit connections.
@@ -148,13 +149,22 @@ async def _reserve_order(conn, decision_id: int, req: dict) -> bool:
     return owner is not None and owner[0] == decision_id
 
 
-async def _stale_reason(conn, lead_id: str, action_type: str, source: str, req: dict) -> str | None:
-    """Current safety state, read under the lead row lock. Why the approval no longer holds, or None."""
+async def _stale_reason(conn, lead_id: str, action_type: str, source: str, req: dict,
+                        goal: str | None = None, decision_id: int | None = None) -> str | None:
+    """Current safety state, read under the lead row lock. Why the approval no longer holds, or None.
+    The one closed lead it lets through: the gate's single budget win-back to a refused lead."""
     lead = await (await conn.execute(
         "select status, owner from leads where lead_id = %s for update", (lead_id,))).fetchone()
     if lead is None:
         return "lead not found"
-    if lead[0] in CLOSED_STATES:
+    # the win-back exception holds only while the refusal it answers is the lead's last word: any inbound since the
+    # decision (a fresh no after a 503 retry or a restart) makes it stale
+    if lead[0] in CLOSED_STATES and not (lead[0] == "refused" and action_type == "follow_up"
+                                         and goal == "budget_winback" and decision_id is not None
+                                         and not await (await conn.execute(
+                                             "select 1 from messages m, decisions d where d.id = %s"
+                                             " and m.lead_id = %s and m.direction = 'in' and m.created_at > d.created_at"
+                                             " limit 1", (decision_id, lead_id))).fetchone()):
         return f"lead is {lead[0]}"
     if source == "agent" and lead[1] == "human":
         return "lead is owned by a human"
@@ -167,7 +177,8 @@ async def _stale_reason(conn, lead_id: str, action_type: str, source: str, req: 
     return None
 
 
-async def _apply_done(conn, decision_id: int, lead_id: str, action_type: str, day: int, req: dict, result):
+async def _apply_done(conn, decision_id: int, lead_id: str, action_type: str, day: int, req: dict, result,
+                      goal: str | None = None):
     msg = "insert into messages (lead_id, channel, direction, text, sim_day, decision_id) values (%s, %s, %s, %s, %s, %s)"
     if action_type in MESSAGE_TYPES:
         await conn.execute(msg, (lead_id, req["channel"], "out", req["text"], day, decision_id))
@@ -194,9 +205,10 @@ async def _apply_done(conn, decision_id: int, lead_id: str, action_type: str, da
         await conn.execute(
             "update leads set touches = touches + 1, last_touch_day = %s, updated_at = now(),"
             " close_asked = close_asked or %s,"
-            " status = case when %s and status in ('new', 'engaged') then 'offered' else status end"
+            " status = case when %s and status in ('new', 'engaged') then 'offered'"
+            " when %s and status = 'refused' then 'offered' else status end"  # a sent win-back reopens the lead
             " where lead_id = %s",
-            (day, action_type == "offer", action_type == "offer", lead_id))
+            (day, action_type == "offer", action_type == "offer", goal == "budget_winback", lead_id))
 
 
 async def _status(conn, decision_id: int) -> str:
@@ -229,11 +241,11 @@ async def _dispatch_locked(conn, port: SandboxPort, decision_id: int, sim_day: i
     row = await (await conn.execute(
         "update decisions set next_attempt_at = clock_timestamp() + make_interval(secs => %s), updated_at = now()"
         " where id = %s and status = 'pending' and next_attempt_at <= now()"
-        " returning lead_id, action_type, sim_day, request, body_hash, idem_key, source, attempts",
+        " returning lead_id, action_type, sim_day, request, body_hash, idem_key, source, attempts, goal",
         (CLAIM_LEASE_S, decision_id))).fetchone()
     if row is None:  # not due yet, or another dispatcher holds or finished it
         return "retry"
-    lead_id, action_type, dec_day, req, bh, key, source, attempts = row
+    lead_id, action_type, dec_day, req, bh, key, source, attempts, goal = row
     day = dec_day if sim_day is None else sim_day
     is_order = action_type == "confirm_order"
     # an earlier attempt may have timed out after the sandbox created the order: never leave that unmarked
@@ -242,7 +254,7 @@ async def _dispatch_locked(conn, port: SandboxPort, decision_id: int, sim_day: i
         await _close(conn, decision_id, "dead", "stored request does not match its body_hash", lead_id,
                      "body_hash_mismatch", {}, order=maybe_ordered)
         return "dead"
-    if why := await _stale_reason(conn, lead_id, action_type, source, req):
+    if why := await _stale_reason(conn, lead_id, action_type, source, req, goal, decision_id):
         await _close(conn, decision_id, "denied", f"stale_approval: {why}", lead_id, "stale_approval", {},
                      order=maybe_ordered)
         return "denied"
@@ -280,7 +292,7 @@ async def _dispatch_locked(conn, port: SandboxPort, decision_id: int, sim_day: i
         return "dead"
     await conn.execute(
         "update decisions set status = 'done', deny_reason = null, updated_at = now() where id = %s", (decision_id,))
-    await _apply_done(conn, decision_id, lead_id, action_type, day, req, result)
+    await _apply_done(conn, decision_id, lead_id, action_type, day, req, result, goal)
     return "done"
 
 

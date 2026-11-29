@@ -561,3 +561,238 @@ async def test_gate_context_last_touch_type(adb_conn):
     assert (await gate_context(adb_conn, "L1", 5, False)).last_touch_type == "call"
     await decide("follow_up", "done")
     assert (await gate_context(adb_conn, "L1", 5, False)).last_touch_type == "follow_up"
+
+
+# design 2026-11-29 daha-cok-satis: TRUST_NUDGE and BUDGET_WINBACK
+from agent.safety.gate import has_urgency, nudge_target, winback_target  # noqa: E402
+
+NUDGE_CFG = cfg.model_copy(update={"TRUST_NUDGE": True})
+WINBACK_CFG = cfg.model_copy(update={"BUDGET_WINBACK": True})
+BOTH_CFG = cfg.model_copy(update={"TRUST_NUDGE": True, "BUDGET_WINBACK": True})
+TRUST_TEXT = "garanti olmadığını açıkça belirtmeniz güven verdi."
+SOFT_NO = "şimdilik almayı düşünmüyorum"
+NUDGE_TEXT = "Güzel sözleriniz için teşekkür ederiz. Geçerli bilet fiyatı {{price}}. Almak isterseniz 'evet' yazın."
+WINBACK_TEXT = "Kararınıza saygı duyuyoruz. Bütçenize uyan bir seçenek var, güncel fiyatı {{price}}."
+
+
+def once(goal="trust_nudge", text=None, channel="whatsapp", action_type="follow_up", source="agent"):
+    text = text if text is not None else (NUDGE_TEXT if goal == "trust_nudge" else WINBACK_TEXT)
+    return ProposedAction(lead_id="L1", action_type=action_type, channel=channel, goal=goal, ticket_type=None,
+                          source=source, text=text, decision_id=10)
+
+
+def nudge_ctx(**kw):
+    return ctx(**{**dict(IN_GAP, lead_status="offered", close_asked=True,
+                         reply_to=reply_to(intent="other", text=TRUST_TEXT)), **kw})
+
+
+def winback_ctx(**kw):
+    return ctx(**{**dict(lead_status="refused", close_asked=True, budget_usd=450.0, latest_quote=quote(price="289.00"),
+                         reply_to=reply_to(intent="no", text=SOFT_NO)), **kw})
+
+
+@pytest.mark.parametrize("r,expected", [
+    (reply_to(intent="other", text=TRUST_TEXT), True),
+    (reply_to(intent="maybe", text=TRUST_TEXT, channel="email"), True),
+    (reply_to(intent="other", text="Teşekkürler, içim rahatladı."), True),
+    (reply_to(intent="other", text="Sağ olun, dürüstlüğünüzü takdir ettim"), True),
+    (reply_to(intent="other", text="Thanks, that is good to know"), True),
+    (reply_to(intent="other", text="I appreciate the honesty, very reassuring"), True),
+    (reply_to(intent="other", text="Memnun oldum, sevindim"), True),
+    (reply_to(intent="other", text="Güven verdi, peki ne zaman?"), False),     # a question
+    (reply_to(intent="other", text="Teşekkürler ama düşüneceğim"), False),     # hedge
+    (reply_to(intent="other", text="Thanks, but not for me"), False),
+    (reply_to(intent="other", text="Teşekkürler, biraz pahalı geldi"), False),  # price
+    (reply_to(intent="other", text="Thanks, my budget is $300"), False),       # budget
+    (reply_to(intent="other", text="Tamam, anlaşıldı"), False),                # no positive word
+    (reply_to(intent="other", text="Güvensiz geldi"), False),
+    (reply_to(intent="other", text="Thanks, the Founder Pass sounds good"), True),  # a tier name is not "I'll pass"
+    (reply_to(intent="other", text="Honestly, this is spam."), False),           # negative or opt-out despite thanks
+    (reply_to(intent="other", text="Honestly I am disappointed."), False),
+    (reply_to(intent="other", text="Thanks, I'll pass."), False),
+    (reply_to(intent="other", text="Thanks, please stop messaging me."), False),
+    (reply_to(intent="other", text="Thanks. Unsubscribe."), False),
+    (reply_to(intent="other", text="Teşekkür ederim, bu kadar yeter."), False),
+    (reply_to(intent="other", text="Teşekkürler, beni listeden çıkarın."), False),
+    (reply_to(intent="yes", text=TRUST_TEXT), False),                          # intent mismatch
+    (reply_to(intent="question", text=TRUST_TEXT), False),
+    (reply_to(intent="no", text=TRUST_TEXT), False),
+    (reply_to(intent="other", text=TRUST_TEXT, answered=True), False),
+    (reply_to(intent="other", text=TRUST_TEXT, channel="voice"), False),
+    (reply_to(intent="other", text=None), False),
+    (None, False),
+])
+def test_nudge_target(r, expected):
+    assert nudge_target(r) is expected
+
+
+@pytest.mark.parametrize("r,expected", [
+    (reply_to(intent="no", text=SOFT_NO), True),
+    (reply_to(intent="no", text="Şu an için karar vermeyeceğim"), True),
+    (reply_to(intent="no", text="Bu aşamada bütçemi aşıyor"), True),
+    (reply_to(intent="no", text="Henüz değil, biraz pahalı", channel="email"), True),
+    (reply_to(intent="no", text="Not right now, too expensive for my budget"), True),
+    (reply_to(intent="no", text="Not now, thanks"), True),                   # "no" is a whole word only
+    (reply_to(intent="no", text="Nothing for me at the moment"), True),
+    (reply_to(intent="no", text="Hayır, şimdilik istemiyorum"), False),      # hard
+    (reply_to(intent="no", text="Not interested for now"), False),
+    (reply_to(intent="no", text="No thanks, not right now"), False),
+    (reply_to(intent="no", text="Şimdilik ilgilenmiyorum"), False),
+    (reply_to(intent="no", text="Bütçem yok, bir daha yazmayın"), False),     # opt-out words
+    (reply_to(intent="no", text="Şu an aramayın lütfen"), False),
+    (reply_to(intent="no", text="Şimdilik rahatsız etmeyin"), False),
+    (reply_to(intent="no", text="Stop, not now"), False),
+    (reply_to(intent="no", text="Unsubscribe me for now"), False),
+    (reply_to(intent="no", text="Başka yerden aldım zaten, şimdilik gerek yok"), False),
+    (reply_to(intent="no", text="Teşekkürler, almayacağım"), False),          # no soft word
+    (reply_to(intent="no", text="Bütçemiz yetmiyor, ilgilenmiyoruz."), False),  # hard, opt-out or bought elsewhere
+    (reply_to(intent="no", text="Too expensive, don't message me again."), False),
+    (reply_to(intent="no", text="Expensive. Do not contact me."), False),
+    (reply_to(intent="no", text="Not now. Please remove me from your list."), False),
+    (reply_to(intent="no", text="Şu an pahalı geldi, beni listeden çıkarın."), False),
+    (reply_to(intent="no", text="Şimdilik almayacağım, rahat bırakın."), False),
+    (reply_to(intent="no", text="Not right now, I've already bought a ticket from a friend"), False),
+    (reply_to(intent="no", text="Şimdilik almayacağım"), True),               # soft without an opt-out
+    (reply_to(intent="maybe", text=SOFT_NO), False),                         # intent mismatch
+    (reply_to(intent="opt_out", text=SOFT_NO), False),
+    (reply_to(intent="no", text=SOFT_NO, answered=True), False),
+    (reply_to(intent="no", text=SOFT_NO, channel="voice"), False),
+    (reply_to(intent="no", text=None), False),
+    (None, False),
+])
+def test_winback_target(r, expected):
+    assert winback_target(r) is expected
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Hemen alın", True), ("Acele edin", True), ("Son şans!", True), ("Bu son fırsat", True), ("bugün son gün", True),
+    ("Kaçırmayın", True), ("Biletler tükenmeden", True), ("Sınırlı kontenjan", True), ("Hurry up", True),
+    ("Last chance", True), ("limited seats", True), ("running out", True), ("Act now", True), ("Don't miss it", True),
+    ("Bugün son, fiyat {{price}}", True), ("Acil karar verin", True), ("Az kaldı", True), ("Today only", True),
+    ("Only a few left", True), ("while supplies last", True),
+    (NUDGE_TEXT, False), (WINBACK_TEXT, False), ("Thank you for the kind words.", False),
+])
+def test_has_urgency(text, expected):
+    assert has_urgency(text) is expected
+
+
+def test_trust_nudge_approved_and_skips_min_gap():
+    assert isinstance(check(once(), nudge_ctx(), NUDGE_CFG), ApprovedAction)
+    assert isinstance(check(once(), nudge_ctx(lead_status="maybe", last_touch_day=None), NUDGE_CFG), ApprovedAction)
+
+
+def test_budget_winback_approved_on_a_refused_lead():
+    r = check(once("budget_winback"), winback_ctx(), WINBACK_CFG)
+    assert isinstance(r, ApprovedAction) and r.goal == "budget_winback"
+    assert isinstance(check(once("budget_winback"), winback_ctx(budget_usd=289.0), WINBACK_CFG), ApprovedAction)
+
+
+def test_budget_winback_obeys_min_gap():
+    assert rule(check(once("budget_winback"), winback_ctx(**IN_GAP), WINBACK_CFG)) == "MIN_GAP"
+
+
+@pytest.mark.parametrize("a", [
+    act("offer"), act("ask"), act("follow_up"), fast(), once("trust_nudge"), act("call", channel="voice"),
+    act("confirm_order", channel=None),
+])
+def test_refused_lead_denied_everything_but_the_winback(a):
+    assert rule(check(a, winback_ctx(), BOTH_CFG)) == "LEAD_STATE"
+
+
+@pytest.mark.parametrize("c", [cfg, NUDGE_CFG, FAST_CFG, BUDGET_CFG])
+def test_budget_winback_flag_off_is_lead_state(c):
+    assert rule(check(once("budget_winback"), winback_ctx(), c)) == "LEAD_STATE"
+
+
+@pytest.mark.parametrize("status", ["opted_out", "won", "frozen"])
+def test_budget_winback_only_for_refused(status):
+    assert rule(check(once("budget_winback"), winback_ctx(lead_status=status), WINBACK_CFG)) == "LEAD_STATE"
+
+
+def test_budget_winback_keeps_owner_consent_touch_cap_kill():
+    w = once("budget_winback")
+    assert rule(check(w, winback_ctx(owner="human"), WINBACK_CFG)) == "LEAD_STATE"
+    assert rule(check(once("budget_winback", source="human"), winback_ctx(), WINBACK_CFG)) == "LEAD_STATE"
+    assert rule(check(w, winback_ctx(consents={"whatsapp": "opted_out"}), WINBACK_CFG)) == "CONSENT"
+    assert rule(check(w, winback_ctx(touches=cfg.MAX_TOUCHES), WINBACK_CFG)) == "TOUCH_CAP"
+    assert rule(check(w, winback_ctx(kill_file_present=True), WINBACK_CFG)) == "KILL"
+
+
+def test_trust_nudge_keeps_owner_consent_touch_cap_kill():
+    n = once()
+    assert rule(check(n, nudge_ctx(owner="human"), NUDGE_CFG)) == "LEAD_STATE"
+    assert rule(check(n, nudge_ctx(consents={"whatsapp": "opted_out"}), NUDGE_CFG)) == "CONSENT"
+    assert rule(check(n, nudge_ctx(touches=cfg.MAX_TOUCHES), NUDGE_CFG)) == "TOUCH_CAP"
+    assert rule(check(n, nudge_ctx(kill_file_present=True), NUDGE_CFG)) == "KILL"
+
+
+@pytest.mark.parametrize("kw", [
+    dict(used_goals=["trust_nudge"]), dict(used_goals=["budget_winback"]),   # trust_nudge needs used_goals empty
+    dict(close_asked=False), dict(lead_status="engaged"),
+    dict(reply_to=reply_to(intent="other", text="Teşekkürler ama")), dict(reply_to=None),
+])
+def test_trust_nudge_denied_off_target(kw):
+    assert rule(check(once(), nudge_ctx(last_touch_day=None, **kw), NUDGE_CFG)) == "NUDGE"
+
+
+@pytest.mark.parametrize("kw", [
+    dict(used_goals=["budget_winback"]), dict(close_asked=False),
+    dict(reply_to=reply_to(intent="no", text="Hayır, şimdilik istemiyorum")), dict(reply_to=None),
+])
+def test_budget_winback_denied_off_target(kw):
+    assert rule(check(once("budget_winback"), winback_ctx(**kw), WINBACK_CFG)) == "NUDGE"
+
+
+def test_budget_winback_may_follow_a_trust_nudge():
+    assert isinstance(check(once("budget_winback"), winback_ctx(used_goals=["trust_nudge"]), WINBACK_CFG),
+                      ApprovedAction)
+
+
+def test_once_goals_must_answer_on_the_message_channel():
+    assert rule(check(once(channel="email"), nudge_ctx(last_touch_day=None), NUDGE_CFG)) == "NUDGE"
+    assert rule(check(once("budget_winback", channel="email"), winback_ctx(), WINBACK_CFG)) == "NUDGE"
+
+
+def test_flags_are_independent():
+    # TRUST_NUDGE on alone does not enable the win-back, and BUDGET_WINBACK alone does not enable the nudge
+    assert rule(check(once("budget_winback"), winback_ctx(), NUDGE_CFG)) == "LEAD_STATE"
+    assert rule(check(once(), nudge_ctx(last_touch_day=None), WINBACK_CFG)) == "NUDGE"
+    assert rule(check(once(), nudge_ctx(), WINBACK_CFG)) == "MIN_GAP"  # flag off: no gap relaxation
+    # the win-back flag does not open a refused lead to anything else
+    assert rule(check(once(), nudge_ctx(lead_status="refused"), BOTH_CFG)) == "LEAD_STATE"
+
+
+@pytest.mark.parametrize("mark", ["?", "？"])
+def test_once_goals_carry_no_question(mark):
+    text = "Fiyat {{price}}, ister misiniz" + mark
+    assert rule(check(once(text=text), nudge_ctx(), NUDGE_CFG)) == "BUY_ASK_ONCE"
+    assert rule(check(once("budget_winback", text=text), winback_ctx(), WINBACK_CFG)) == "BUY_ASK_ONCE"
+
+
+@pytest.mark.parametrize("goal,make,c", [("trust_nudge", nudge_ctx, NUDGE_CFG),
+                                        ("budget_winback", winback_ctx, WINBACK_CFG)])
+def test_once_goals_text_rules(goal, make, c):
+    assert rule(check(once(goal, text="Teşekkür ederiz."), make(), c)) == "TEXT"           # no placeholder
+    assert rule(check(once(goal, text="Hemen alın, fiyat {{price}}."), make(), c)) == "TEXT"  # urgency
+    assert rule(check(once(goal), make(latest_quote=quote(expires_day=4)), c)) == "TEXT"     # expired
+    assert rule(check(once(goal), make(latest_quote=quote(expires_day=None)), c)) == "TEXT"
+    assert rule(check(once(goal), make(latest_quote=None), c)) == "TEXT"
+    assert rule(check(once(goal, text="Fiyat {{price}}, garanti."), make(), c)) == "TEXT"    # banned phrase
+    none = ProposedAction(**{**once(goal).model_dump(), "text": None})
+    assert rule(check(none, make(), c)) == "TEXT"
+
+
+def test_budget_winback_quote_above_budget_denied():
+    d = check(once("budget_winback"), winback_ctx(latest_quote=quote(price="549.00")), WINBACK_CFG)
+    assert rule(d) == "NUDGE" and d.reason == "quote price above the stated budget"
+    assert rule(check(once("budget_winback"), winback_ctx(budget_usd=None), WINBACK_CFG)) == "NUDGE"
+    assert rule(check(once("budget_winback"), winback_ctx(budget_usd=288.99), WINBACK_CFG)) == "NUDGE"
+
+
+def test_trust_nudge_never_restates_a_price_above_the_budget():
+    assert rule(check(once(), nudge_ctx(budget_usd=100.0, latest_quote=quote(price="231.20")), NUDGE_CFG)) == "MIN_GAP"
+    assert rule(check(once(), nudge_ctx(budget_usd=100.0, latest_quote=quote(price="231.20"), last_touch_day=None),
+                      NUDGE_CFG)) == "NUDGE"
+    assert isinstance(check(once(), nudge_ctx(budget_usd=231.2, latest_quote=quote(price="231.20")), NUDGE_CFG),
+                      ApprovedAction)
+    assert rule(check(once(), nudge_ctx(budget_usd=100.0, latest_quote=None), NUDGE_CFG)) == "TEXT"  # no crash

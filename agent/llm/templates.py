@@ -2,15 +2,11 @@
 import re
 
 from agent.contracts import AttrSignal, Signal
-from agent.safety.gate import _norm, has_hedge
+from agent.safety.gate import OPT_OUT_KW, _norm, has_hedge
 from agent.twin.beliefs import ATTRS
 
 _INTENT_KW = [  # first match wins, so safety-relevant intents come first
-    ("opt_out", r"\bstop\b|\bdur(un)?\b|unsubscribe|remove me|do not (call|contact|write|message|email|text)"
-                r"|don.?t (call|contact|write|message|email|text)|bir daha yazma|yazmay[ıi]n|rahats[ıi]z etme"
-                r"|liste(den|nizden) [çc][ıi]kar|abonelikten|aramay[ıi]n|beni arama\b|mesaj atma"
-                r"|ileti[şs]ime ge[çc]meyin|never call|don.?t ever call|take me off|leave me alone"
-                r"|quit calling|stop calling|bir daha arama|aramay[ıi] b[ıi]rak|rahat b[ıi]rak|numar(am|ay)[ıi] sil"),
+    ("opt_out", OPT_OUT_KW),
     ("no", r"\bno\b|not interested|hay[ıi]r|istemiyorum|ilgilenmiyorum|olmaz|vazge[çc]"),
     ("maybe", r"maybe|not sure|let me think|belki|d[üu][şs][üu]n|emin de[ğg]il"),
     ("yes", r"\byes\b|\bsure\b|\bok(ay)?\b|evet|tamam|olur|kabul|isterim"),
@@ -84,6 +80,18 @@ _T = {
                                "bütçeye uyan bir bilet seçeneğimiz yok. Durum değişirse buradan yazabilirsiniz.",
                                "Hi, thanks for sharing your budget. To be honest, we have no ticket option within it "
                                "right now. Feel free to write here if that changes."),
+    "trust_nudge": ("Güzel sözleriniz için teşekkür ederiz. Sizin için geçerli bilet fiyatı {{price}}. Almak "
+                    "isterseniz 'evet' yazmanız yeterli.",
+                    "Thank you for the kind words. The ticket price that holds for you is {{price}}. If you would "
+                    "like to go ahead, replying 'yes' is enough."),
+    "budget_winback": ("Merhaba, kararınıza saygı duyuyoruz; yalnızca bir eksiğimizi düzeltmek için yazıyoruz. "
+                       "Belirttiğiniz bütçeye uyan bir seçeneğimiz var ve bunu size daha önce göstermedik: {tier}, "
+                       "güncel fiyatı {{price}}. Almak isterseniz 'evet' yazmanız yeterli. İstemezseniz yanıt "
+                       "vermenize gerek yok, bu konuda tekrar yazmayacağız.",
+                       "Hi, we respect your decision and are writing only to correct an omission on our side. "
+                       "There is an option within the budget you mentioned that we had not shown you: {tier}, "
+                       "currently {{price}}. If you would like to go ahead, replying 'yes' is enough. If not, there "
+                       "is no need to answer and we will not write about this again."),
 }
 _Q = {
     "motivation": ("Etkinlikten en çok ne bekliyorsunuz?", "What do you hope to get out of the event?"),
@@ -100,7 +108,7 @@ def _kind(goal: str) -> str:
     if goal in ATTRS:
         return "ask"
     if goal in ("human", "confirm", "call_handoff", "fast_reply", "fast_reply:price", "fast_reply:budget",
-                "fast_reply:budget_none"):
+                "fast_reply:budget_none", "trust_nudge", "budget_winback"):
         return goal
     if goal == "offer" or goal in ATTRS["motivation"]:  # offer angle
         return "offer"
