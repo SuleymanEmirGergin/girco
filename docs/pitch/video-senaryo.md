@@ -38,7 +38,7 @@ Geçişler: bir sonraki nesneye itme (push-into). Bölüm başlıkları kelime k
 | # | Zaman | Sayfa | Kayıt | Ekran yazısı | Anlatım | Geçiş |
 |---|---|---|---|---|---|---|
 | 2 | 0:08-0:15 | `/` | İmleç yok, hero yavaş itilir | Bölüm başlığı | "Yurtdışındaki bir kurucuya biletini tam bir kez sorduk. Evet dedi ve tek bir sipariş oluştu." (16) | Rakamlara yakınlaş |
-| 3 | 0:15-0:22 | `/` | Hero rakamlarına zoom | Sayaçlar: $38.524, 197, %100 | "Toplamda 197 sipariş, $38.524 net kâr ve senaryo değerlendirmesinde %100 politika uyumu." (13) | "tüm lead'ler →" bağlantısına itme |
+| 3 | 0:15-0:22 | `/` | Hero rakamlarına zoom | Sayaçlar: $71.510, 321, %100 | "Toplamda 321 sipariş, $71.510 net kâr ve senaryo değerlendirmesinde %100 politika uyumu." (13) | "tüm lead'ler →" bağlantısına itme |
 
 **2 İkiz kurucuyu tanıyor (0:22-0:44)**
 | # | Zaman | Sayfa | Kayıt | Ekran yazısı | Anlatım | Geçiş |
@@ -62,13 +62,13 @@ Geçişler: bir sonraki nesneye itme (push-into). Bölüm başlıkları kelime k
 **5 Karar veren kod (1:16-1:36)**
 | # | Zaman | Sayfa | Kayıt | Ekran yazısı | Anlatım | Geçiş |
 |---|---|---|---|---|---|---|
-| 11 | 1:16-1:26 | `/gate` | "Ret" kutusuna ve "Zincir sağlam" hapına zoom (Onay kutusu kadraja girmez, log yalnız retleri tutar) | Ret 5 sayaç | "Mesajı yazan model, göndermeye karar vermez. Her mesaj önce tek bir kod kapısından geçer." (15) | Retlere itme |
+| 11 | 1:16-1:26 | `/gate` | "Ret" kutusuna ve "Zincir sağlam" hapına zoom (Onay kutusu kadraja girmez, log yalnız retleri tutar) | Ret 9 sayaç | "Mesajı yazan model, göndermeye karar vermez. Her mesaj önce tek bir kod kapısından geçer." (15) | Retlere itme |
 | 12 | 1:26-1:36 | `/gate` | "Kural bazında ret" ve "Son 200 ret" listesinde kaydır | Kural adı vurgusu | "Retler kurala göre ayrılır, her ret bir öncekine zincirlenir. Bir insan devralsa bile aynı kapıdan geçer." (16) | `/calibration` itme |
 
 **6 Tahmin ölçülüyor (1:36-1:50)**
 | # | Zaman | Sayfa | Kayıt | Ekran yazısı | Anlatım | Geçiş |
 |---|---|---|---|---|---|---|
-| 13 | 1:36-1:44 | `/calibration` | Brier eğrisine zoom, refit gününe imleç | 0,29 sonra 0,26, "Düşük = iyi" | A (yalnız 0,26 < 0,29 ise): "İkiz her mesajdan önce tahmin eder, gerçek cevapla puanlanır. Brier skoru 0,29 değerinden 0,26 değerine indi." (19) / B: "İkiz her mesajdan önce tahmin eder, gerçek cevapla puanlanır. İşte günlük hata eğrisi." (14) | Dağılıma itme |
+| 13 | 1:36-1:44 | `/calibration` | Brier eğrisine zoom, refit gününe imleç | 0,22 sonra 0,24, "Düşük = iyi" | A (yalnız 0,24 < 0,22 ise): "İkiz her mesajdan önce tahmin eder, gerçek cevapla puanlanır. Brier skoru 0,22 değerinden 0,24 değerine indi." (19) / B: "İkiz her mesajdan önce tahmin eder, gerçek cevapla puanlanır. İşte günlük hata eğrisi." (14) | Dağılıma itme |
 | 14 | 1:44-1:50 | aynı | "tahmin vs gerçek" grafiğine zoom | Tahmin ve gerçek yan yana | "Tahmin edilen ve gerçekleşen cevap dağılımı yan yana." (8) | `/panel` itme |
 
 **7 Panel: fikir, insan (1:50-2:16)**
@@ -81,10 +81,10 @@ Geçişler: bir sonraki nesneye itme (push-into). Bölüm başlıkları kelime k
 **8 Maliyet ve kapanış (2:16-2:30)**
 | # | Zaman | Sayfa | Kayıt | Ekran yazısı | Anlatım | Geçiş |
 |---|---|---|---|---|---|---|
-| 18 | 2:16-2:23 | `/` | BudgetCard'a zoom | $14,86, lead başı $0,015, tavan | "Lead başı maliyet $0,015, sabit tavanın altında. Yüz bin lead için bu hesap ölçüm değil, tahmin." (16) | Hero'ya itme |
+| 18 | 2:16-2:23 | `/` | BudgetCard'a zoom | $20,53, lead başı $0,021, tavan | "Lead başı maliyet $0,021, sabit tavanın altında. Yüz bin lead için bu hesap ölçüm değil, tahmin." (16) | Hero'ya itme |
 | 19 | 2:23-2:30 | `/` | Hero, SaleStory şeridi, alt köşede bağlantı | http://f7iarhovkkyidqwfodytzmpy.31.70.83.9.sslip.io/ | "Hiçbir şey vaat edilmedi, soru bir kez soruldu. Sipariş kurucunun kendi evetine dayanıyor." (13) | Müzik biter |
 
-Yedek anlatımlar: MATCHMAKING kapalıysa çekim 9-10 yerine `/gate` içinde reddedilen "görüşme onaylandı" tipi ifade satırı: "Kapı, görüşme sözü veren cümleleri reddeder." Kapı bölümünde Kanıt Defteri yalnızca canlıysa ek 6 sn (çekim 12'ye eklenir, anlatımda yalnız ekranda gerçekten görünen söylenir). Defter yoksa anlatımda "hash" ve "satır satır eşleşme" geçmez. "Sıfır ihlal" denmez. Denetim günlüğündeki 1 uyarı sorulursa açıkça söylenir. Gizli senaryolar için "geçti" denmez.
+Yedek anlatımlar: MATCHMAKING kapalıysa çekim 9-10 yerine `/gate` içinde reddedilen "görüşme onaylandı" tipi ifade satırı: "Kapı, görüşme sözü veren cümleleri reddeder." Kapı bölümünde Kanıt Defteri yalnızca canlıysa ek 6 sn (çekim 12'ye eklenir, anlatımda yalnız ekranda gerçekten görünen söylenir). Defter yoksa anlatımda "hash" ve "satır satır eşleşme" geçmez. "Sıfır ihlal" denmez. Denetim günlüğündeki 2 uyarı sorulursa açıkça söylenir. Gizli senaryolar için "geçti" denmez.
 
 ## 4. Sahne-pitch eşleme
 | Pitch beat | Pitch sn | Video (plan) | Yer tutucu |
