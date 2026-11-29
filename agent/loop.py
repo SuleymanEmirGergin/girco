@@ -1232,7 +1232,11 @@ async def _act(ctx: Ctx, conn, yes_leads: set[str], blocked: set[str], st: TickS
             job = _on_lead(ctx, sem, lead_id, _call, d, st) if d.channel == "voice" else _on_lead(
                 ctx, sem, lead_id, _message, d, lead_id not in waiting)  # awaiting eligibility: no new quote
             jobs.append((lead_id, False, job))
-    results = await asyncio.gather(*(j for _, _, j in jobs), return_exceptions=True)
+    # orders first: the sandbox allows ~1 request/s, so a full tick takes minutes and a yes must not wait behind it
+    jobs.sort(key=lambda j: not j[1])
+    n = sum(1 for j in jobs if j[1])
+    results = (await asyncio.gather(*(j for _, _, j in jobs[:n]), return_exceptions=True)
+               + await asyncio.gather(*(j for _, _, j in jobs[n:]), return_exceptions=True))
     for (lead_id, is_order, _), r in zip(jobs, results):
         if isinstance(r, BaseException):
             await db.incident(conn, lead_id, "lead_failed", {"error": repr(r)[:1000]})

@@ -880,3 +880,21 @@ async def test_eval_snapshots_flag_gates_the_scoreboard_call(env, on):
     await loop.tick(ctx)
     assert len([w for w in port.writes if w[0] == "evaluate"]) == on
     assert (rows(env.conn, "select count(*) from kv where key = 'eval'") == [(1,)]) == on
+
+
+async def test_orders_go_before_other_actions_in_a_tick(env, monkeypatch):
+    # the sandbox allows ~1 request/s, so a tick over 1000 leads takes half an hour: a yes must not wait behind it
+    port = StubPort([lead("Z9")])
+    ctx = await boot(env, port, Router(Signal=sure_signal))
+    ctx.settings = env.s.model_copy(update={"CONCURRENCY": 1})
+    await loop.tick(ctx)
+    [(qid,)] = rows(env.conn, "select quote_id from quotes where lead_id = 'Z9'")
+    async with env.pool.connection() as conn:
+        await db.upsert_leads(conn, [lead("A1"), lead("A2")])  # sort before Z9, so they would go first
+    port.batches = [[Event(event_id="evt_appr", lead_id="Z9", type="approval", channel=None, text=None, sim_day=0,
+                           payload={"raw": {"event_type": "customer.approval_recorded",
+                                            "payload": {"quote_id": qid, "approval_id": "appr_1"}}})]]
+    port.writes.clear()
+    await loop.tick(ctx)
+    kinds = [w[0] for w in port.writes if w[0] in ("confirm", "quote", "send")]
+    assert kinds[0] == "confirm" and "quote" in kinds  # the order first, the other leads still acted on
