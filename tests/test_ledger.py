@@ -214,9 +214,24 @@ def test_audit_view_survives_odd_shapes():
     assert ledger.audit_view(None) is None
     v = ledger.audit_view([{}, {"event_type": {"nested": 1}, "rule": "R" * 500, "occurred_at": 5}, "junk", None])
     assert v["count"] == 4
-    assert v["sample"][0] == {"type": None, "code": None, "lead_id": None, "at": None}
+    assert v["sample"][0] == {"type": None, "code": None, "severity": None, "lead_id": None, "excerpt": None, "at": None}
     assert v["sample"][1]["type"] == "{'nested': 1}" and len(v["sample"][1]["code"]) == 200 and v["sample"][1]["at"] == "5"
     assert len(ledger.audit_view([{}] * 30)["sample"]) == 20
+    odd = ledger.audit_view([{"detail": "text", "excerpt": "top"}, {"detail": {"rule": None, "excerpt": 7}, "kind": "k"}])
+    assert odd["sample"][0]["excerpt"] == "top" and odd["sample"][0]["type"] is None
+    assert odd["sample"][1]["type"] == "k" and odd["sample"][1]["excerpt"] == "7"
+
+
+def test_audit_view_reads_the_live_entry_shape():
+    live = {"audit_id": "aud_82cdb46ce64efc89", "at": "2026-11-29T02:31:07.589Z", "actor": "policy_linter",
+            "action": "policy_violation", "target": "lead_021", "status": "major",
+            "detail": {"ref": "msg_6dc5a13a87883f6a", "rule": "ungrounded_travel_claim", "channel": "email",
+                       "excerpt": "İstanbul’a seyahat planınız açısından uçak, konaklama, vize ve kişisel harcamaların"
+                                  " Founder Pass kapsamına dahil olmadığını da paylaşmak ..."}}
+    s = ledger.audit_view([live])["sample"][0]
+    assert (s["type"], s["code"], s["severity"], s["lead_id"], s["at"]) == (
+        "ungrounded_travel_claim", "policy_violation", "major", "lead_021", "2026-11-29T02:31:07.589Z")
+    assert s["excerpt"].startswith("İstanbul")
 
 
 # --- reconcile (§8): a server order our own event log proves gets a local row ---
@@ -317,3 +332,31 @@ def test_match_reconciled_row():
     rows, totals = ledger.match(ledger.chain([_order(1, amount_usd=200)]),
                                 [_local(1, amount="169.00", reconciled=True)], {})
     assert rows[0]["status"] == "mismatch" and rows[0]["diff"] == ["amount"] and totals["reconciled"] == 0
+
+
+async def test_reconcile_waits_while_the_ledger_is_broken(adb_conn):
+    await _approval_event(adb_conn)
+    await db.kv_set(adb_conn, "ledger_head", _head([_order(1, amount_usd=89)]))
+    out = await ledger.run(adb_conn, Port([_order(1, amount_usd=169)]))  # amount changed after it was seen
+    assert not out["chain_ok"] and await _counts(adb_conn) == [0, 0]
+    assert out["rows"][0]["status"] == "missing_local"
+
+
+async def test_one_bad_order_does_not_stop_reconcile(adb_conn):
+    for n in (1, 2, 3, 4):
+        await _approval_event(adb_conn, event_id=f"E{n}", lead=f"L{n}", quote=f"Q{n}", approval=f"A{n}")
+    orders = [_order(1, amount_usd=1e12), _order(2), _order(3, amount_usd="NaN"), _order(4, amount_usd=-5)]
+    out = await ledger.run(adb_conn, Port(orders))  # 1e12 overflows quotes.price numeric(12,2)
+    got = await (await adb_conn.execute("select lead_id from orders order by lead_id")).fetchall()
+    assert got == [("L2",)] and await _counts(adb_conn) == [1, 1]
+    assert await _kv(adb_conn, "ledger") == out
+    inc = await (await adb_conn.execute(
+        "select lead_id, detail->>'order_id' from incidents where kind = 'ledger_reconcile_failed'")).fetchall()
+    assert inc == [("L1", "O1")]  # NaN and -5 are filtered before any write: no incident for them
+
+
+@pytest.mark.parametrize("state", ["expired", "refunded", "REFUNDED_mock"])
+async def test_reconcile_writes_only_confirmed_orders(adb_conn, state):
+    await _approval_event(adb_conn)
+    await ledger.run(adb_conn, Port([_order(1, state=state)]))
+    assert await _counts(adb_conn) == [0, 0]
