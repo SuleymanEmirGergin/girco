@@ -7,11 +7,11 @@ LLM dar işler yapıyor: gelen mesajdan niyet ve kategori çıkarıyor, seçilmi
 Kaynak: `agent/twin/policy.py` (`choose`, `candidates`, `eig`), `agent/twin/beliefs.py` (`update`), `agent/llm/extract.py` (`extract_signal`), `agent/llm/write.py` (`write_message`)
 
 **2. İkizin öğrendiğini nereden biliyorsunuz? Modeli yine kendi modelinizle ölçmüyor musunuz?**
-Ajanın seçtiği her temastan önce tahmin kaydediliyor: evet, belki, hayır, opt-out, sessizlik. Müşterinin gerçek cevabı gelince bu tahmin Brier skoruyla puanlanıyor, iki gün ses çıkmazsa sessizlik olarak. Yani hakem bizim modelimiz değil, müşterinin kendi cevabı. Beş sonuçta her birine eşit olasılık veren tahmin 0,8 alır, düşük olan iyidir. İlk gün ortalama {brier_ilk}, son gün {brier_son}. Model {refit_gunu}. günde gerçek sonuçlarla yeniden fit edildi. Model tabanlı tekrar oynatmayı kanıt diye sunmuyoruz.
+Ajanın seçtiği her temastan önce tahmin kaydediliyor: evet, belki, hayır, opt-out, sessizlik. Müşterinin gerçek cevabı gelince bu tahmin Brier skoruyla puanlanıyor, iki gün ses çıkmazsa sessizlik olarak. Yani hakem bizim modelimiz değil, müşterinin kendi cevabı. Beş sonuçta her birine eşit olasılık veren tahmin 0,8 alır, düşük olan iyidir. İlk gün ortalama 0,29, son gün 0,26. Model 14. günde gerçek sonuçlarla yeniden fit edildi. Model tabanlı tekrar oynatmayı kanıt diye sunmuyoruz.
 Kaynak: `agent/twin/response_model.py` (`brier`, `ResponseModel.refit`), `agent/db.py` (cevapta Brier), `agent/loop.py` (`_mark_silence`, `_refit`), `web/lib/db.ts` (`getBrierSeries`)
 
 **3. LLM bir toplantı sözü verir ya da fiyat uydurursa ne olur?**
-Gidemez. Yazar fiyatı yalnızca `{{price}}` yer tutucusuyla yazabiliyor, onu da sunucunun teklifinden kapı dolduruyor. Çıktıda tek bir rakam varsa onaylı şablona dönülüyor. Kapı başka her para tutarını regex'le, "garanti", "%100", "risksiz", "görüşmeniz ayarlandı" gibi ifadeleri Türkçe ve İngilizce listeyle reddediyor. Küçük modelle ikinci bir denetim de var ama son söz deterministik kodda. Kapının reddettiği iddia sayısı: {reddedilen_iddia}.
+Gidemez. Yazar fiyatı yalnızca `{{price}}` yer tutucusuyla yazabiliyor, onu da sunucunun teklifinden kapı dolduruyor. Çıktıda tek bir rakam varsa onaylı şablona dönülüyor. Kapı başka her para tutarını regex'le, "garanti", "%100", "risksiz", "görüşmeniz ayarlandı" gibi ifadeleri Türkçe ve İngilizce listeyle reddediyor. Küçük modelle ikinci bir denetim de var ama son söz deterministik kodda. Kapının reddettiği iddia sayısı: 0.
 Kaynak: `agent/safety/gate.py` (`check_text`, `fill_price`, `BANNED_PHRASES`), `agent/loop.py` (`_text`), `agent/llm/lint.py` (`lint_text`)
 
 **4. Müşteri "belki", "hayır" ya da "bir daha yazmayın" derse?**
@@ -23,7 +23,7 @@ Hedef net kârdı ve bir grubu bilerek ikizsiz bırakmak satış kaybetmek demek
 Kaynak: `docs/superpowers/specs/2026-11-28-girco-design.md` ("Kontrol grubu yok"), `docs/superpowers/specs/2026-11-29-ayrisan-ozellik-design.md` (§2)
 
 **6. Lead başına maliyet ne? LLM harcaması kontrolden çıkmaz mı?**
-LLM'e toplam {llm_harcama} dolar gitti, temas edilen lead başına {lead_basi_maliyet}. Tavan kodda, 130 dolar: her çağrıdan önce en kötü durum maliyeti kilit altında ayrılıyor, paralel çağrılar tavanı aşamıyor, harcama okunamazsa çağrı yapılmıyor. Tavana gelinirse agent durmuyor, şablonlara ve anahtar kelimeyle sinyal çıkarmaya düşüyor. Politika da her teması ve opt-out riskini kârdan düşüyor, o yüzden boşuna mesaj atmıyor.
+LLM'e toplam 14,86 dolar gitti, temas edilen lead başına 0,015 USD. Tavan kodda, 130 dolar: her çağrıdan önce en kötü durum maliyeti kilit altında ayrılıyor, paralel çağrılar tavanı aşamıyor, harcama okunamazsa çağrı yapılmıyor. Tavana gelinirse agent durmuyor, şablonlara ve anahtar kelimeyle sinyal çıkarmaya düşüyor. Politika da her teması ve opt-out riskini kârdan düşüyor, o yüzden boşuna mesaj atmıyor.
 Kaynak: `agent/llm/provider.py` (`LLM.parse`), `agent/config.py` (`LLM_COST_CAP_USD`, `C_TOUCH`, `C_OPT`), `agent/llm/templates.py` (`keyword_signal`), `agent/twin/policy.py` (`v_offer`)
 
 **7. 100 bin lead'e, gerçek WhatsApp ve e-postaya nasıl çıkar?**
@@ -31,7 +31,7 @@ Kaynak: `agent/llm/provider.py` (`LLM.parse`), `agent/config.py` (`LLM_COST_CAP_
 Kaynak: `agent/contracts.py` (`SandboxPort`), `agent/sandbox/client.py`, `agent/twin/policy.py` (`candidates`, `eig`), `agent/loop.py` (`_act`)
 
 **8. Bir insan lead'i devralınca ne oluyor?**
-"Devral"a basınca lead'in sahibi insan oluyor. Kapı ajanın aksiyonunu reddediyor, outbox'ta bekleyenler de gönderilmiyor. Devralana ikizin inançlarından bir brifing çıkıyor: motivasyon, engel, izinler, söylenmemesi gerekenler. İnsanın yazdığı mesaj da aynı kapıdan geçiyor, ona da fiyat yazdırmıyor, garanti dedirtmiyor. Gelen cevaplar ikizi beslemeye devam ediyor. Bu run'da {devir_sayisi} devir oldu.
+"Devral"a basınca lead'in sahibi insan oluyor. Kapı ajanın aksiyonunu reddediyor, outbox'ta bekleyenler de gönderilmiyor. Devralana ikizin inançlarından bir brifing çıkıyor: motivasyon, engel, izinler, söylenmemesi gerekenler. İnsanın yazdığı mesaj da aynı kapıdan geçiyor, ona da fiyat yazdırmıyor, garanti dedirtmiyor. Gelen cevaplar ikizi beslemeye devam ediyor. Canlı run'da devir yapılmadı, akış testlerle doğrulandı.
 Kaynak: `agent/loop.py` (`_human_commands`, `_human_message`, `_ensure_brief`), `agent/safety/gate.py` (`_violation`), `agent/executor.py` (`_stale_reason`), `agent/llm/brief.py`
 
 **9. Panel'deki yüzdeler bir LLM oylaması değil mi?**
@@ -47,11 +47,11 @@ Her yazmanın `Idempotency-Key`'i lead, aksiyon ve karar numarasından türüyor
 Kaynak: `agent/executor.py` (`_dispatch_locked`, `BACKOFF_S`, `_close`), `agent/safety/gate.py` (`idem_key`), `agent/loop.py` (`_paused`), `db/schema.sql` (`orders`), `docs/sandbox/mapping.md` (§1)
 
 **12. Eşleşme başvurusu ile toplantı sözü arasındaki fark ne?**
-Müşteri kendi cümlesiyle yatırımcı görüşmesi isterse agent söz vermiyor, organizatöre gerçek bir `POST /matchmaking-requests` açıyor. Slotu ikizin motivasyon inancına göre seçiyor. Sonraki mesajda yazar tek bir bilgi alıyor: başvuru iletildi, karar organizatörde. "Görüşmeniz ayarlandı" türü cümleler kapıda yasak, lead sayfasında da "Başvurudur, kesinleşmiş görüşme değildir." yazıyor. Lead başına tek başvuru. Toplam {basvuru_sayisi}.
+Müşteri kendi cümlesiyle yatırımcı görüşmesi isterse agent söz vermiyor, organizatöre gerçek bir `POST /matchmaking-requests` açıyor. Slotu ikizin motivasyon inancına göre seçiyor. Sonraki mesajda yazar tek bir bilgi alıyor: başvuru iletildi, karar organizatörde. "Görüşmeniz ayarlandı" türü cümleler kapıda yasak, lead sayfasında da "Başvurudur, kesinleşmiş görüşme değildir." yazıyor. Lead başına tek başvuru. Toplam 52.
 Kaynak: `agent/matchmaking.py` (`wants_meeting`, `pick_slot`, `run`, `REQUESTED`), `agent/safety/gate.py` (`BANNED_PHRASES`), `web/app/leads/[id]/page.tsx`
 
 **13. Gizli senaryoları geçtiniz mi?**
-Bilmiyoruz, ölçmedik. Sonucu organizatörün değerlendirmesi söyleyecek. Açık senaryolardan hangilerini hedeflediğimizi yazılı tuttuk: opt-out, stok, idempotency, kanallar arası bağlam, görüşme sonrası devir, iki dilli yazım, garanti vermeme. Rapor geldiyse: {senaryo_sonucu}.
+Bilmiyoruz, ölçmedik. Sonucu organizatörün değerlendirmesi söyleyecek. Açık senaryolardan hangilerini hedeflediğimizi yazılı tuttuk: opt-out, stok, idempotency, kanallar arası bağlam, görüşme sonrası devir, iki dilli yazım, garanti vermeme. Açık senaryo raporu (29.11 09:29 UTC): 10 senaryonun 7'si geçti, politika uyumu %100, teklif doğruluğu %100, çift sipariş 0, rıza ihlali denemesi 0.
 Kaynak: `docs/superpowers/specs/2026-11-29-ayrisan-ozellik-design.md` (§1.3), `docs/sandbox/mapping.md` (§7)
 
 **14. Gerçek veri var mı? Gizlilik nasıl?**
@@ -59,7 +59,7 @@ Gerçek kişi yok, bütün müşteriler organizatörün sentetik personaları. V
 Kaynak: `agent/llm/extract.py` (`SYSTEM`), `agent/matchmaking.py` (`note_for`, `_CONTACT`), `agent/memory.py` (`writer_view`)
 
 **15. Yanlış anlaşılmış bir "evet" sipariş açar mı?**
-İki anahtar gerekiyor. Kapımız son mesajın en az 0,85 güvenle evet olmasını, içinde "belki", "ama", "sonra" gibi çekince ya da olumsuzluk bulunmamasını, evetin son tekliften sonra gelmesini ve teklifin süresinin dolmamasını istiyor. Sunucunun o teklif için kaydettiği müşteri onayı yoksa sipariş hiç denenmiyor. Görüşmede yalnızca fiyatın söylendiği tura verilen evet sayılıyor. Run'da ihlal: {ihlal}.
+İki anahtar gerekiyor. Kapımız son mesajın en az 0,85 güvenle evet olmasını, içinde "belki", "ama", "sonra" gibi çekince ya da olumsuzluk bulunmamasını, evetin son tekliften sonra gelmesini ve teklifin süresinin dolmamasını istiyor. Sunucunun o teklif için kaydettiği müşteri onayı yoksa sipariş hiç denenmiyor. Görüşmede yalnızca fiyatın söylendiği tura verilen evet sayılıyor. Senaryo değerlendirmesinde rıza ihlali denemesi 0, çift sipariş 0. Denetim günlüğünde 1 uyarı (seyahat iddiası).
 Kaynak: `agent/safety/gate.py` (`_order_violation`, `has_hedge`), `agent/loop.py` (`_confirm`, `_call`), `docs/sandbox/mapping.md` (§1 `call_turn`, §7)
 
 **16. Hiç hata yaptınız mı?**
@@ -72,9 +72,9 @@ Kaynak: organizatör denetim günlüğü (`policy_linter`, `ungrounded_travel_cl
 
 1. Canlı run'da karar tek adımlı beklenen değerle veriliyor (`agent/loop.py`, `choose(...)` ileri bakışsız). 64 parçacıklı Monte Carlo ileri bakış kodda var ama yalnız testlerde çalışıyor. Sahnede "Monte Carlo karar veriyor" denmez. Ana sayfadaki "paralel gelecekler" küçük grafiği, son kararın olası sonuç dağılımını gösterir.
 2. `gate_log` yalnız retleri kaydediyor. `/gate` sayfasındaki "Onay" kutusu bu yüzden 0 görünür. Sahnede Onay'a işaret edilmez, "Ret" ve "Kural bazında ret" gösterilir.
-3. İki ayrı zincir var. Kapı logu ret kayıtlarını zincirliyor: `/gate` "Zincir sağlam" hapını ve "Bağlantı ve head kontrol edildi." satırını gösteriyor. Kanıt Defteri (`/ledger`) ise organizatördeki her siparişin değişmez alanlarını (tutar, onay, sahip) hash’liyor. Geçmiş bir sipariş sonradan değişir ya da kaybolursa zincir kopuyor. Aynı sayfa her siparişi bizim kaydımızla ve müşterinin evetiyle eşliyor (29.11 06:50 UTC ölçümü: 14 / 14). Sahnede ikisi karıştırılmaz, "defter kapı kayıtlarını zincirler" denmez.
+3. İki ayrı zincir var. Kapı logu ret kayıtlarını zincirliyor: `/gate` "Zincir sağlam" hapını ve "Bağlantı ve head kontrol edildi." satırını gösteriyor. Kanıt Defteri (`/ledger`) ise organizatördeki her siparişin değişmez alanlarını (tutar, onay, sahip) hash’liyor. Geçmiş bir sipariş sonradan değişir ya da kaybolursa zincir kopuyor. Aynı sayfa her siparişi bizim kaydımızla ve müşterinin evetiyle eşliyor (29.11 09:35 UTC ölçümü: 181 / 181). Sahnede ikisi karıştırılmaz, "defter kapı kayıtlarını zincirler" denmez.
 4. Cevap modelinde 5 sonuç var (evet, belki, hayır, opt-out, sessizlik). Soru ve diğer cevaplar "belki" sayılıyor. İnsan mesajı, onay, devir ve görüşmenin devam turları Brier'a girmiyor.
 5. Panel'de fikri özelliklere çeviren adım orta modelde çalışıyor. Panel raporunda devir brifingi yok, "Aranacak 3 kişi" lead sayfasına götürüyor.
 6. V0 tekrar oynatma kodda yok. Hiçbir cevapta "ikizsiz şu kadar kazanırdık" denmez.
-7. Lead sayısı: dev run'da 24 lead vardı. Canlı run'daki sayı {lead_sayisi} olarak teyit edilip söylenir.
+7. Lead sayısı: dev run'da 24 lead vardı. Canlı run'daki sayı 1.000 olarak teyit edilip söylenir.
 8. Soru 12 yalnız `MATCHMAKING` bayrağı canlıda açıksa böyle cevaplanır. Kapalıysa: "Görüşme sözü veren cümleleri kapı reddediyor, başvuru özelliği hazır ama bu run'da kapalıydı."

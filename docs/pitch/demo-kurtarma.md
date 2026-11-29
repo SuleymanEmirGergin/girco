@@ -13,14 +13,14 @@ Kural: Panik yok. Cümleyi söyle, 10 saniyede çöz, çözülmediyse bir sonrak
 ## 1. Demo öncesi kontrol listesi
 
 **T-30 dk**
-- [ ] {canli_link} sahne laptopunda açılıyor.
+- [ ] http://f7iarhovkkyidqwfodytzmpy.31.70.83.9.sslip.io/ sahne laptopunda açılıyor.
 - [ ] Telefon hotspot'u hazır, laptop ona bir kez bağlanıp test edildi.
 - [ ] Yedek video {yedek_video} laptopa indirildi (akış değil, yerel dosya).
 - [ ] Ekran görüntüleri klasörü {ekran_goruntuleri} yerelde.
 - [ ] İkinci cihazda (telefon/tablet) da yedek video var.
 
 **T-10 dk**
-- [ ] Sekmeler bu sırayla, her biri ayrı sekmede açık: `/`, `/leads/{demo_lead_id}`, (başvuru kartı bu lead'de yoksa) `/leads/{demo_lead_id_basvuru}`, `/gate`, varsa Kanıt Defteri {defter_url}, `/calibration`. `/panel` en sonda, yalnız soru-cevap için.
+- [ ] Sekmeler bu sırayla, her biri ayrı sekmede açık: `/`, `/leads/lead_014`, (başvuru kartı bu lead'de yoksa) `/leads/lead_470`, `/gate`, varsa Kanıt Defteri /ledger, `/calibration`. `/panel` en sonda, yalnız soru-cevap için.
 - [ ] Sahnede hiçbir sekme yenilenmez. Sayfalar her yüklemede veritabanına gider, ana sayfada 3D harita da var.
 - [ ] Her sekme bir kez yüklendi, boş veya hatalı sekme yok.
 - [ ] Ajan duraklatıldı ya da demo dondurma durumunda. Rakam cümlenin ortasında değişmemeli.
@@ -45,7 +45,7 @@ Kural: Panik yok. Cümleyi söyle, 10 saniyede çöz, çözülmediyse bir sonrak
 | Soru-cevapta Panel sorgusu yavaş veya LLM bütçesi doldu | "Bu sorguyu önceden çalıştırdım, sonucu gösteriyorum." | Önceden çalışmış sonuca in. | Sonuç ekran görüntüsü. Panel `failed` yazarsa hata metnini okuma. |
 | Rakamlar senaryodan farklı | "Ekranda şu an şunu görüyorsunuz: ..." | Ekrandaki rakamı oku. | Senaryodaki rakamı asla söyleme. |
 | Kanıt Defteri yok / yüklenmiyor | Söyleme. Senaryodaki `[DEFTER YOKSA]` satırını oku. | `/gate`'te kal, son 200 ret listesini kaydır. | Kanıt Defteri'ne hiç değinme. |
-| Eşleşme başvurusu kartı görünmüyor | "Bu müşterinin başvurusunu diğer sekmede gösteriyorum." | `/leads/{demo_lead_id_basvuru}` sekmesine geç. | Bayrak kapalıysa senaryodaki `[BAŞVURU KAPALIYSA]` satırı: kapının reddettiği görüşme sözleri `/gate`'te. |
+| Eşleşme başvurusu kartı görünmüyor | "Bu müşterinin başvurusunu diğer sekmede gösteriyorum." | `/leads/lead_470` sekmesine geç. | Bayrak kapalıysa senaryodaki `[BAŞVURU KAPALIYSA]` satırı: kapının reddettiği görüşme sözleri `/gate`'te. |
 | Projektör / çözünürlük sorunu | "Ekranı bir saniye ayarlıyorum." | Ctrl + artı/eksi ile yakınlaştır. Ekran yansıtmayı yeniden seç (Win + P). | Çalışmazsa videoyu tam ekran oynat. |
 | Laptop kapandı | "Kayıt üzerinden devam ediyorum." | İkinci cihazı al, videoyu o anki bölümün zamanından aç (aşağıdaki tablo). | Sürücü anlatır, cihaz sadece oynatır. |
 | Süre yetmiyor | Yok. Sessizce atla. | Aşağıdaki kurala bak. | |
@@ -61,7 +61,7 @@ Sürücü videoyu başlatır. Sunucu, o anda videoda hangi bölümdeyse oradan d
 | Pitch bölümü | Videoda zaman |
 |---|---|
 | Kanca ve Sorun, Ana sayfa `/` | {video_ts_giris} |
-| Tek müşterinin hikâyesi `/leads/{demo_lead_id}` | {video_ts_lead} |
+| Tek müşterinin hikâyesi `/leads/lead_014` | {video_ts_lead} |
 | Güvenlik Kapısı `/gate` | {video_ts_kapi} |
 | Kalibrasyon `/calibration` | {video_ts_kalibrasyon} |
 | Kanıt Defteri (varsa) | {video_ts_defter} |

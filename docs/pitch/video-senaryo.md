@@ -38,13 +38,13 @@ Geçişler: bir sonraki nesneye itme (push-into). Bölüm başlıkları kelime k
 | # | Zaman | Sayfa | Kayıt | Ekran yazısı | Anlatım | Geçiş |
 |---|---|---|---|---|---|---|
 | 2 | 0:08-0:15 | `/` | İmleç yok, hero yavaş itilir | Bölüm başlığı | "Yurtdışındaki bir kurucuya biletini tam bir kez sorduk. Evet dedi ve tek bir sipariş oluştu." (16) | Rakamlara yakınlaş |
-| 3 | 0:15-0:22 | `/` | Hero rakamlarına zoom | Sayaçlar: {net_kar}, {siparis}, {politika_uyumu} | "Toplamda {siparis} sipariş, {net_kar} net kâr ve senaryo değerlendirmesinde {politika_uyumu} politika uyumu." (13) | "tüm lead'ler →" bağlantısına itme |
+| 3 | 0:15-0:22 | `/` | Hero rakamlarına zoom | Sayaçlar: 38.524 USD, 197, %100 | "Toplamda 197 sipariş, 38.524 USD net kâr ve senaryo değerlendirmesinde %100 politika uyumu." (13) | "tüm lead'ler →" bağlantısına itme |
 
 **2 İkiz kurucuyu tanıyor (0:22-0:44)**
 | # | Zaman | Sayfa | Kayıt | Ekran yazısı | Anlatım | Geçiş |
 |---|---|---|---|---|---|---|
-| 4 | 0:22-0:30 | `/leads` sonra `/leads/{demo_lead_id}` | İmleç bağlantıya, 2 sn filtre çubuğu, lead satırına tık. Sayfa üstü, "Neden şimdi" satırına zoom | "Neden şimdi" | "Bu kurucunun sayfası. Üstte neden şimdi yazdığımız, altta kanal fark etmeden tek akışta konuşmanın tamamı durur." (18) | İnanç çubuklarına itme |
-| 5 | 0:30-0:38 | `/leads/{demo_lead_id}` | İmleç çubuklarda gezer, gün farkı oklarına zoom | Önceki güne göre fark | "İkiz her cevaptan sonra inançlarını günceller. Çubuklar güncel olasılığı, oklar dünle farkı gösterir. Olasılığı dil modeli yazmaz, Bayes güncellemesi hesaplar." (21) | Son karara itme |
+| 4 | 0:22-0:30 | `/leads` sonra `/leads/lead_014` | İmleç bağlantıya, 2 sn filtre çubuğu, lead satırına tık. Sayfa üstü, "Neden şimdi" satırına zoom | "Neden şimdi" | "Bu kurucunun sayfası. Üstte neden şimdi yazdığımız, altta kanal fark etmeden tek akışta konuşmanın tamamı durur." (18) | İnanç çubuklarına itme |
+| 5 | 0:30-0:38 | `/leads/lead_014` | İmleç çubuklarda gezer, gün farkı oklarına zoom | Önceki güne göre fark | "İkiz her cevaptan sonra inançlarını günceller. Çubuklar güncel olasılığı, oklar dünle farkı gösterir. Olasılığı dil modeli yazmaz, Bayes güncellemesi hesaplar." (21) | Son karara itme |
 | 6 | 0:38-0:44 | aynı | "Son karar" kutusuna zoom | Sorma, teklif, bekleme skorları | "Son karar kutusunda sorma, teklif ve bekleme skorları yan yana durur. En yüksek olanla ilerlenir." (15) | Konuşmaya itme |
 
 **3 Tek soru, tek evet (0:44-1:02)**
@@ -56,19 +56,19 @@ Geçişler: bir sonraki nesneye itme (push-into). Bölüm başlıkları kelime k
 **4 Söz değil, başvuru (1:02-1:16)**
 | # | Zaman | Sayfa | Kayıt | Ekran yazısı | Anlatım | Geçiş |
 |---|---|---|---|---|---|---|
-| 9 | 1:02-1:09 | `/leads/{demo_lead_id_basvuru}` | "Eşleşme başvurusu" kartına scroll | Kart başlığı | "Kurucu yatırımcı görüşmesi isteyince ajan söz vermez. Organizatöre gerçek bir başvuru açar." (13) | Sabit cümleye zoom |
+| 9 | 1:02-1:09 | `/leads/lead_470` | "Eşleşme başvurusu" kartına scroll | Kart başlığı | "Kurucu yatırımcı görüşmesi isteyince ajan söz vermez. Organizatöre gerçek bir başvuru açar." (13) | Sabit cümleye zoom |
 | 10 | 1:09-1:16 | aynı | "Başvurudur, kesinleşmiş görüşme değildir." satırına zoom | Aynı cümle büyük | "Kartta sabit bir cümle var. Başvuru yapıldı, kararı organizatör verir." (10) | `/gate` itme |
 
 **5 Karar veren kod (1:16-1:36)**
 | # | Zaman | Sayfa | Kayıt | Ekran yazısı | Anlatım | Geçiş |
 |---|---|---|---|---|---|---|
-| 11 | 1:16-1:26 | `/gate` | "Ret" kutusuna ve "Zincir sağlam" hapına zoom (Onay kutusu kadraja girmez, log yalnız retleri tutar) | Ret {kapi_ret} sayaç | "Mesajı yazan model, göndermeye karar vermez. Her mesaj önce tek bir kod kapısından geçer." (15) | Retlere itme |
+| 11 | 1:16-1:26 | `/gate` | "Ret" kutusuna ve "Zincir sağlam" hapına zoom (Onay kutusu kadraja girmez, log yalnız retleri tutar) | Ret 5 sayaç | "Mesajı yazan model, göndermeye karar vermez. Her mesaj önce tek bir kod kapısından geçer." (15) | Retlere itme |
 | 12 | 1:26-1:36 | `/gate` | "Kural bazında ret" ve "Son 200 ret" listesinde kaydır | Kural adı vurgusu | "Retler kurala göre ayrılır, her ret bir öncekine zincirlenir. Bir insan devralsa bile aynı kapıdan geçer." (16) | `/calibration` itme |
 
 **6 Tahmin ölçülüyor (1:36-1:50)**
 | # | Zaman | Sayfa | Kayıt | Ekran yazısı | Anlatım | Geçiş |
 |---|---|---|---|---|---|---|
-| 13 | 1:36-1:44 | `/calibration` | Brier eğrisine zoom, refit gününe imleç | {brier_ilk} sonra {brier_son}, "Düşük = iyi" | A (yalnız {brier_son} < {brier_ilk} ise): "İkiz her mesajdan önce tahmin eder, gerçek cevapla puanlanır. Brier skoru {brier_ilk} değerinden {brier_son} değerine indi." (19) / B: "İkiz her mesajdan önce tahmin eder, gerçek cevapla puanlanır. İşte günlük hata eğrisi." (14) | Dağılıma itme |
+| 13 | 1:36-1:44 | `/calibration` | Brier eğrisine zoom, refit gününe imleç | 0,29 sonra 0,26, "Düşük = iyi" | A (yalnız 0,26 < 0,29 ise): "İkiz her mesajdan önce tahmin eder, gerçek cevapla puanlanır. Brier skoru 0,29 değerinden 0,26 değerine indi." (19) / B: "İkiz her mesajdan önce tahmin eder, gerçek cevapla puanlanır. İşte günlük hata eğrisi." (14) | Dağılıma itme |
 | 14 | 1:44-1:50 | aynı | "tahmin vs gerçek" grafiğine zoom | Tahmin ve gerçek yan yana | "Tahmin edilen ve gerçekleşen cevap dağılımı yan yana." (8) | `/panel` itme |
 
 **7 Panel: fikir, insan (1:50-2:16)**
@@ -81,10 +81,10 @@ Geçişler: bir sonraki nesneye itme (push-into). Bölüm başlıkları kelime k
 **8 Maliyet ve kapanış (2:16-2:30)**
 | # | Zaman | Sayfa | Kayıt | Ekran yazısı | Anlatım | Geçiş |
 |---|---|---|---|---|---|---|
-| 18 | 2:16-2:23 | `/` | BudgetCard'a zoom | {llm_harcama}, lead başı {lead_basi_maliyet}, tavan | "Lead başı maliyet {lead_basi_maliyet}, sabit tavanın altında. Yüz bin lead için bu hesap ölçüm değil, tahmin." (16) | Hero'ya itme |
-| 19 | 2:23-2:30 | `/` | Hero, SaleStory şeridi, alt köşede bağlantı | {canli_link} | "Hiçbir şey vaat edilmedi, soru bir kez soruldu. Sipariş kurucunun kendi evetine dayanıyor." (13) | Müzik biter |
+| 18 | 2:16-2:23 | `/` | BudgetCard'a zoom | 14,86 USD, lead başı 0,015 USD, tavan | "Lead başı maliyet 0,015 USD, sabit tavanın altında. Yüz bin lead için bu hesap ölçüm değil, tahmin." (16) | Hero'ya itme |
+| 19 | 2:23-2:30 | `/` | Hero, SaleStory şeridi, alt köşede bağlantı | http://f7iarhovkkyidqwfodytzmpy.31.70.83.9.sslip.io/ | "Hiçbir şey vaat edilmedi, soru bir kez soruldu. Sipariş kurucunun kendi evetine dayanıyor." (13) | Müzik biter |
 
-Yedek anlatımlar: MATCHMAKING kapalıysa çekim 9-10 yerine `/gate` içinde reddedilen "görüşme onaylandı" tipi ifade satırı: "Kapı, görüşme sözü veren cümleleri reddeder." Kapı bölümünde Kanıt Defteri yalnızca canlıysa ek 6 sn (çekim 12'ye eklenir, anlatımda yalnız ekranda gerçekten görünen söylenir). Defter yoksa anlatımda "hash" ve "satır satır eşleşme" geçmez. "Sıfır ihlal" denmez. Denetim günlüğündeki {denetim_uyari} uyarı sorulursa açıkça söylenir. Gizli senaryolar için "geçti" denmez.
+Yedek anlatımlar: MATCHMAKING kapalıysa çekim 9-10 yerine `/gate` içinde reddedilen "görüşme onaylandı" tipi ifade satırı: "Kapı, görüşme sözü veren cümleleri reddeder." Kapı bölümünde Kanıt Defteri yalnızca canlıysa ek 6 sn (çekim 12'ye eklenir, anlatımda yalnız ekranda gerçekten görünen söylenir). Defter yoksa anlatımda "hash" ve "satır satır eşleşme" geçmez. "Sıfır ihlal" denmez. Denetim günlüğündeki 1 uyarı sorulursa açıkça söylenir. Gizli senaryolar için "geçti" denmez.
 
 ## 4. Sahne-pitch eşleme
 | Pitch beat | Pitch sn | Video (plan) | Yer tutucu |
@@ -104,7 +104,7 @@ Yedek anlatımlar: MATCHMAKING kapalıysa çekim 9-10 yerine `/gate` içinde red
 
 ## 5. Kayıt öncesi kontrol
 - Demo dondurma yapıldı, sonrasında veri ve kod değişmiyor.
-- {demo_lead_id}: kazanılmış, en az 2 snapshot, karar satırı var. Başvuru kartı için {demo_lead_id_basvuru} (matchmaking isteği olan lead).
+- lead_014: kazanılmış, en az 2 snapshot, karar satırı var. Başvuru kartı için lead_470 (matchmaking isteği olan lead).
 - Boş ekran yok: "Henüz snapshot yok", "Henüz karar yok", "Brifing henüz üretilmedi" görünüyorsa o lead kullanılmaz.
 - Panel yalnızca yazılabilir kopyada çekilir. Salt okunur demoda fikir kutusu gizli ("Demo · salt okunur").
 - Panel fikri (kurgusal): "Berlin'de kurucular için 1 günlük ürün-pazar uyumu atölyesi, bilet 10 gün önceden." Panel sayfası bu sürümde ayrı bir devir brifingi göstermiyor, anlatımda söylenmez.
@@ -115,4 +115,4 @@ Yedek anlatımlar: MATCHMAKING kapalıysa çekim 9-10 yerine `/gate` içinde red
 1080p müziksiz ve müzikli, bölüm klipleri (8 dosya), `.srt`, kapak png, `bolumler.txt` (başlangıçlar m:ss), `paylasim-mesaji.txt`, `sahne-sayfa.md` (bölüm, çekim ve gösterilen rota tablosu, site değişirse hangi çekimin yeniden kaydedileceği buradan bulunur), `wiro-harcama.md`. Ses: -16 LUFS, tepe ≤ -1 dBTP, konuşma altında müzik -21 dB, boşlukta -13 dB. Wiro maliyet tahmini: {wiro_tahmin}. Ses denetimi earshot ile yapılır (kesik, LUFS, tepe, müzik seviyesi). Render ve kayıt demo dondurmasından sonra koordinatörde.
 
 ---
-Yer tutucular: {net_kar} {siparis} {politika_uyumu} {riza_ihlali} {denetim_uyari} {kapi_kayit} {kapi_ret} {brier_ilk} {brier_son} {llm_harcama} {lead_basi_maliyet} {canli_link} {demo_lead_id} {demo_lead_id_basvuru} {wiro_tahmin} {video_ts_kanca} {video_ts_problem} {video_ts_hikaye} {video_ts_ikiz} {video_ts_siparis} {video_ts_basvuru} {video_ts_kapi} {video_ts_defter} {video_ts_kalibrasyon} {video_ts_maliyet} {video_ts_kapanis} {video_ts_panel}
+Yer tutucular: 38.524 USD 197 %100 0 1 {kapi_kayit} 5 0,29 0,26 14,86 USD 0,015 USD http://f7iarhovkkyidqwfodytzmpy.31.70.83.9.sslip.io/ lead_014 lead_470 {wiro_tahmin} {video_ts_kanca} {video_ts_problem} {video_ts_hikaye} {video_ts_ikiz} {video_ts_siparis} {video_ts_basvuru} {video_ts_kapi} {video_ts_defter} {video_ts_kalibrasyon} {video_ts_maliyet} {video_ts_kapanis} {video_ts_panel}

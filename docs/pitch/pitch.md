@@ -7,12 +7,12 @@
 **Roller:** Sunucu konuşur, ekrana dokunmaz. Sürücü yalnızca sekme değiştirir, kaydırır ve imleçle gösterir. Hiçbir link tıklanmaz, hiçbir sayfa yenilenmez.
 
 **Önceden açık sekmeler (canlı link üzerinde, sırayla):**
-1. `/` Ana sayfa (adres çubuğunda {canli_link} görünür)
-2. `/leads/{demo_lead_id}` demo lead
+1. `/` Ana sayfa (adres çubuğunda http://f7iarhovkkyidqwfodytzmpy.31.70.83.9.sslip.io/ görünür)
+2. `/leads/lead_014` demo lead
 3. `/gate` Kapı
 4. `/calibration` Kalibrasyon
-5. (gerekirse) `/leads/{demo_lead_id_basvuru}` başvurusu olan ikinci lead
-6. {defter_sayfasi} Kanıt Defteri
+5. (gerekirse) `/leads/lead_470` başvurusu olan ikinci lead
+6. /ledger Kanıt Defteri
 
 **Sahneye çıkmadan kontrol:** Demo lead kazanılmış olmalı, "İnanç çubukları" kartında en az iki snapshot, "Son karar" kartında bir karar ve tercihen bir "Eşleşme başvurusu" kartı görünmeli. "Henüz snapshot yok", "Henüz karar yok" görünüyorsa lead değiştir. `/panel` canlı akışta yok, yalnızca soru-cevap ve yedek videoda.
 
@@ -22,17 +22,17 @@
 
 ## 0:00-0:15 · Kanca
 
-Ekran: Sekme 1 `/`, hero kartı. Tıklama yok. Sürücü imleci önce "Net kâr" altındaki büyük rakama, sonra "{siparis} sipariş" rozetine götürür. Hero'daki ihlal rozeti yalnızca bizim sayımız, üstünde durulmaz.
+Ekran: Sekme 1 `/`, hero kartı. Tıklama yok. Sürücü imleci önce "Net kâr" altındaki büyük rakama, sonra "197 sipariş" rozetine götürür. Hero'daki ihlal rozeti yalnızca bizim sayımız, üstünde durulmaz.
 
-> Yurt dışında yaşayan bir kurucu var. Ajan ona bilet almayı bir kez sordu. Evet dedi ve tek bir sipariş açıldı. Koşunun sonucu: {net_kar} net kâr, {siparis} sipariş. Senaryo değerlendirmesinde {politika_uyumu} politika uyumu ve {riza_ihlali} rıza ihlali var. Denetim günlüğünde {denetim_uyari} uyarı çıktı, kök sebebini bulup kapattık.
+> Yurt dışında yaşayan bir kurucu var. Ajan ona bilet almayı bir kez sordu. Evet dedi ve tek bir sipariş açıldı. Koşunun sonucu: 38.524 USD net kâr, 197 sipariş. Senaryo değerlendirmesinde %100 politika uyumu ve 0 rıza ihlali var. Denetim günlüğünde 1 uyarı çıktı, kök sebebini bulup kapattık.
 
 Süre notu: 15 sn x 2.3 = 34 kelime bütçe. Metin 33 kelime. "sipariş açıldı" ile "Koşunun sonucu" arasında yarım saniye dur.
 
 ## 0:15-0:40 · Sorun
 
-Ekran: Sekme 1 `/`, aşağı kaydır, "{lead} kişiden {won} siparişe" başlıklı huni kartı. İmleç "Lead" adımından "Sipariş" adımına doğru kayar. Kartın sağındaki "her adımda kapı kontrolü" yazısında durur.
+Ekran: Sekme 1 `/`, aşağı kaydır, "1.000 kişiden 197 siparişe" başlıklı huni kartı. İmleç "Lead" adımından "Sipariş" adımına doğru kayar. Kartın sağındaki "her adımda kapı kontrolü" yazısında durur.
 
-> Görev şuydu: {lead_sayisi} diaspora kurucusuna İstanbul'daki bir girişim etkinliğinin biletini satmak. Üç kanal var, yirmi bir gün var. Bir satış ajanı iki şekilde batar. Israr eder, insanlar iznini geri çeker. Ya da söz verir, sonra o söz tutulmaz. İkisi de güveni yakar. Biz her kişiye en fazla beş temas, satın alma sorusuna tek hak verdik.
+> Görev şuydu: 1.000 diaspora kurucusuna İstanbul'daki bir girişim etkinliğinin biletini satmak. Üç kanal var, yirmi bir gün var. Bir satış ajanı iki şekilde batar. Israr eder, insanlar iznini geri çeker. Ya da söz verir, sonra o söz tutulmaz. İkisi de güveni yakar. Biz her kişiye en fazla beş temas, satın alma sorusuna tek hak verdik.
 
 Süre notu: 25 sn x 2.3 = 57 kelime bütçe. Metin 55 kelime.
 
@@ -46,7 +46,7 @@ Süre notu: 20 sn x 2.3 = 46 kelime bütçe. Metin 35 kelime. Kalan süre kaydı
 
 ## 1:00-1:45 · İkiz
 
-Ekran: Sekme 2 `/leads/{demo_lead_id}`. İmleç önce başlığın altındaki vurgulu "neden şimdi" satırına (satır yoksa ilk cümleyi atla). Sonra sol sütunda "İnanç çubukları" kartı, çubukların yanındaki gün farkı. Sonra sağ sütunda "Son karar" kartı, "aday değerleri" çubukları.
+Ekran: Sekme 2 `/leads/lead_014`. İmleç önce başlığın altındaki vurgulu "neden şimdi" satırına (satır yoksa ilk cümleyi atla). Sonra sol sütunda "İnanç çubukları" kartı, çubukların yanındaki gün farkı. Sonra sağ sütunda "Son karar" kartı, "aday değerleri" çubukları.
 
 > Üstteki satır ajanın neden şimdi yazdığını söylüyor. Altında bu kişinin dijital ikizi var. Motivasyon, engel, fiyat hassasiyeti ve hazır olma hali ayrı ayrı birer olasılık dağılımı. Yanındaki fark önceki güne göre değişim. Burada dil modeli olasılık yazmaz. Mesajdan sinyal çıkarır, o kadar. Olasılığı Bayes güncellemesi koyar. Sessizlik de sinyal sayılır.
 >
@@ -70,7 +70,7 @@ Süre notu: 35 sn x 2.3 = 80 kelime bütçe. Ortak metin 52 kelime, en uzun seç
 
 ## 2:20-2:45 · Söz değil başvuru
 
-Ekran **[BAŞVURU AÇIKSA]**: Sekme 2, sağ sütunda "Eşleşme başvurusu" kartı. İmleç görüşme türünde, "Başvuruldu" rozetinde ve alttaki "Başvurudur, kesinleşmiş görüşme değildir." satırında durur. Demo lead'de kart yoksa Ctrl+5 ile `/leads/{demo_lead_id_basvuru}` sekmesine geç ve ilk cümleyi [İKİNCİ SEKMEDEYSE] satırıyla değiştir.
+Ekran **[BAŞVURU AÇIKSA]**: Sekme 2, sağ sütunda "Eşleşme başvurusu" kartı. İmleç görüşme türünde, "Başvuruldu" rozetinde ve alttaki "Başvurudur, kesinleşmiş görüşme değildir." satırında durur. Demo lead'de kart yoksa Ctrl+5 ile `/leads/lead_470` sekmesine geç ve ilk cümleyi [İKİNCİ SEKMEDEYSE] satırıyla değiştir.
 
 Ekran **[BAŞVURU KAPALIYSA]**: Ctrl+3 ile Sekme 3 `/gate`, "Son 200 ret" tablosu. İmleç "Sebep" sütununda görüşme sözü veren bir cümlenin reddedildiği satırda durur. Böyle satır yoksa tablonun başında kal ve son cümleyi söyle.
 
@@ -89,17 +89,17 @@ Süre notu: 25 sn x 2.3 = 57 kelime bütçe. AÇIKSA 38 kelime, ikinci sekmeyle 
 
 Ekran: Ctrl+3 ile Sekme 3 `/gate` (zaten oradaysan kal). İmleç yalnızca "Ret" sayısında, sonra "Kural bazında ret" kartındaki kural rozetlerinde gezinir. "Onay" kutusunu gösterme. Sağ üstteki "Zincir sağlam" rozetini 3:20'ye sakla.
 
-> Burası kapı. Kuralı istem değil, kod koyuyor. Ajanın her aksiyonu önce buradan geçer. Kapının durdurduğu {kapi_ret} aksiyon burada. On kurala sırayla bakılır, ilk takılan kural kararı verir. Beş temas sınırı, iki gün ara ve kanal izni burada denetlenir. Fiyat metne yalnızca sunucunun teklifinden girer. Başka bir para tutarı görürse reddeder. Emin olmadığında durdurur. CRM'de bir insan devralırsa onun mesajı da aynı kapıdan geçer.
+> Burası kapı. Kuralı istem değil, kod koyuyor. Ajanın her aksiyonu önce buradan geçer. Kapının durdurduğu 5 aksiyon burada. On kurala sırayla bakılır, ilk takılan kural kararı verir. Beş temas sınırı, iki gün ara ve kanal izni burada denetlenir. Fiyat metne yalnızca sunucunun teklifinden girer. Başka bir para tutarı görürse reddeder. Emin olmadığında durdurur. CRM'de bir insan devralırsa onun mesajı da aynı kapıdan geçer.
 
 Süre notu: 35 sn x 2.3 = 80 kelime bütçe. Metin 64 kelime. Süre artarsa kısaltma planındaki +10 sn eki buraya eklenir.
 
 ## 3:20-3:45 · Kanıt defteri
 
-Ekran: Ctrl+6 ile {defter_sayfasi}. İmleç eşleşen sipariş sayısında, sonra bir siparişin müşteri evetine giden satırında durur.
+Ekran: Ctrl+6 ile /ledger. İmleç eşleşen sipariş sayısında, sonra bir siparişin müşteri evetine giden satırında durur.
 
 Yedek ekran **[SAYFA AÇILMAZSA]**: Sekme 3 `/gate`'te kal. İmleç önce sağ üstteki "Zincir sağlam" rozetinde ve altındaki "Bağlantı ve head kontrol edildi." satırında. Sonra "Son 200 ret" tablosuna kaydır. İmleç bir satırın "Kural" ve "Sebep" hücresinden "Lead" sütunundaki kimliğe gider. Linke TIKLAMA, yalnızca üzerinde dur.
 
-> Bu sayfa Kanıt Defteri. Organizatördeki her sipariş satır satır bizim sipariş kaydımızla ve müşterinin kaydedilmiş evetiyle eşleşiyor. {defter_toplam} siparişin {defter_eslesen} tanesi eşleşti. Her siparişin tutarı, onayı ve sahibi hash’leniyor. Geçmiş bir sipariş sonradan değişir ya da kaybolursa zincir kopar ve bu ekranda görünür.
+> Bu sayfa Kanıt Defteri. Organizatördeki her sipariş satır satır bizim sipariş kaydımızla ve müşterinin kaydedilmiş evetiyle eşleşiyor. 181 siparişin 180 tanesi eşleşti. Her siparişin tutarı, onayı ve sahibi hash’leniyor. Geçmiş bir sipariş sonradan değişir ya da kaybolursa zincir kopar ve bu ekranda görünür.
 
 **[SAYFA AÇILMAZSA]**
 > Her ret bir öncekine zincirle bağlı. Sayfa açılırken zinciri kontrol ediyor. Araya kayıt eklenir ya da biri silinirse rozet kopuk görünür. Bu tablo son iki yüz ret. Her satırda hangi kuralın hangi lead'i neden durdurduğu yazıyor. Ana sayfadaki ihlal rozeti de bizim kendi kontrolümüz, organizatörün sayımı değil.
@@ -110,13 +110,13 @@ Süre notu: 25 sn x 2.3 = 57 kelime bütçe. Ana metin 43 kelime, yedek 44 kelim
 
 Ekran: Ctrl+4 ile Sekme 4 `/calibration`. İmleç "Skorlanan sonuç" sayısında, sonra "Simülasyon gününe göre ortalama Brier" grafiğinde soldan sağa, "düşük = iyi" notunda, sonra "Son gün ort. Brier" ve "Refit" kutularında. "Refit" kutusu "gün N" yerine "N/200" gösteriyorsa refit cümlesini atla.
 
-> İkizin tahmini tutuyor mu? Her mesajdan önce ikiz cevabı tahmin ediyor. Cevap gelince Brier skoruyla puanlanıyor. {skorlanan_sonuc} tahmin skorlandı. Grafik gün gün ortalama hata, düşük olan iyi.
+> İkizin tahmini tutuyor mu? Her mesajdan önce ikiz cevabı tahmin ediyor. Cevap gelince Brier skoruyla puanlanıyor. 1.027 tahmin skorlandı. Grafik gün gün ortalama hata, düşük olan iyi.
 
-**[BRIER DÜŞTÜYSE]** ({brier_son} < {brier_ilk} ise)
-> İlk gün {brier_ilk}, son gün {brier_son}. Hata düştü. Yanıt modeli {refit_gunu}. günde yeniden ayarlandı. Düşüşü buna bağlamıyoruz, yalnızca ölçüyoruz.
+**[BRIER DÜŞTÜYSE]** (0,26 < 0,29 ise)
+> İlk gün 0,29, son gün 0,26. Hata düştü. Yanıt modeli 14. günde yeniden ayarlandı. Düşüşü buna bağlamıyoruz, yalnızca ölçüyoruz.
 
 **[BRIER DÜŞMEDİYSE]**
-> İlk gün {brier_ilk}, son gün {brier_son}. İyileşme iddia etmiyoruz. Ölçtük, eğri bu. Önemli olan ikizin her tahmininin gerçek cevapla karşılaştırılması.
+> İlk gün 0,29, son gün 0,26. İyileşme iddia etmiyoruz. Ölçtük, eğri bu. Önemli olan ikizin her tahmininin gerçek cevapla karşılaştırılması.
 
 Süre notu: 30 sn x 2.3 = 69 kelime bütçe. Ortak metin 29 kelime, DÜŞTÜYSE ile 54, DÜŞMEDİYSE ile 53 kelime.
 
@@ -124,13 +124,13 @@ Süre notu: 30 sn x 2.3 = 69 kelime bütçe. Ortak metin 29 kelime, DÜŞTÜYSE 
 
 Ekran: Ctrl+1 ile Sekme 1 `/`, "Bütçe" kartına kaydır. İmleç "LLM harcaması, tavan $130" yazısında, dolum çubuğunda, sonra "lead başı maliyet" ve "sipariş başı maliyet" satırlarında. Hero'daki "lead başı" rozeti net kârdır, onu gösterme.
 
-> Bütün bu koşunun dil modeli maliyeti {llm_harcama}. Yüz otuz dolarlık sabit bir tavan var. Lead başına {lead_basi_maliyet}, sipariş başına {siparis_basi_maliyet}. İkizde ve kapıda bu etkinliğe özel bir şey yok. Yüz bin kişide bu yaklaşık {maliyet_100k_tahmin} eder. Bu ölçüm değil, bugünkü ölçümden çıkarılmış bir tahmin.
+> Bütün bu koşunun dil modeli maliyeti 14,86 USD. Yüz otuz dolarlık sabit bir tavan var. Lead başına 0,015 USD, sipariş başına 0,075 USD. İkizde ve kapıda bu etkinliğe özel bir şey yok. Yüz bin kişide bu yaklaşık 1.500 USD eder. Bu ölçüm değil, bugünkü ölçümden çıkarılmış bir tahmin.
 
 Süre notu: 25 sn x 2.3 = 57 kelime bütçe. Metin 52 kelime.
 
 ## 4:40-5:00 · Kapanış
 
-Ekran: Sekme 1 `/`, yukarı kaydır. Kare: üstte "Net kâr" ve {net_kar}, altında "Bir satışın hikâyesi" şeridinin "İstanbul'a bağlandı" ile biten son kutusu görünecek kadar kaydır. Adres çubuğunda {canli_link} görünür. Son kelimeden sonra imleci bırak, dokunma.
+Ekran: Sekme 1 `/`, yukarı kaydır. Kare: üstte "Net kâr" ve 38.524 USD, altında "Bir satışın hikâyesi" şeridinin "İstanbul'a bağlandı" ile biten son kutusu görünecek kadar kaydır. Adres çubuğunda http://f7iarhovkkyidqwfodytzmpy.31.70.83.9.sslip.io/ görünür. Son kelimeden sonra imleci bırak, dokunma.
 
 > Başa dönelim. O kurucuya hiçbir şey vaat edilmedi ve satın alma sorusu bir kez soruldu. Sipariş onun kendi evetine dayanıyor. Aynı ikiz ve aynı kapı, yapay zekânın insanlara satış yaptığı başka işlere de taşınır. Canlı link ekranda, şimdi açabilirsiniz. Teşekkürler.
 
@@ -145,8 +145,8 @@ Uzarsa sırayla kes. 1:45-2:20, 2:20-2:45 ve 4:40-5:00 asla kesilmez.
 | Sıra | Beat | Süre | Kazanç | Kısa metin |
 |---|---|---|---|---|
 | 1 | 3:20 Kanıt defteri / yedek | 25 sn → 8 sn | 17 sn | [SAYFA AÇILMAZSA] "Her ret bir öncekine zincirle bağlı ve sayfa zinciri kontrol ediyor. Son iki yüz ret burada." (16 kelime) [ANA] "Kanıt Defteri'nde her sipariş bir müşteri evetine ve organizatörün kendi sipariş kaydına bağlanıyor." (13 kelime) |
-| 2 | 0:15 Sorun | 25 sn → 12 sn | 13 sn | "Görev {lead_sayisi} diaspora kurucusuna yirmi bir günde bilet satmak. Israr eden ajan izni yakar. Söz veren ajan güveni yakar." (19 kelime) |
-| 3 | 4:15 Ölçek ve maliyet | 25 sn → 15 sn | 10 sn | "Bu koşunun dil modeli maliyeti {llm_harcama}, tavan yüz otuz dolar. Lead başına {lead_basi_maliyet}. İkizde ve kapıda bu etkinliğe özel bir şey yok." (26 kelime, 100 bin tahmini düşer) |
+| 2 | 0:15 Sorun | 25 sn → 12 sn | 13 sn | "Görev 1.000 diaspora kurucusuna yirmi bir günde bilet satmak. Israr eden ajan izni yakar. Söz veren ajan güveni yakar." (19 kelime) |
+| 3 | 4:15 Ölçek ve maliyet | 25 sn → 15 sn | 10 sn | "Bu koşunun dil modeli maliyeti 14,86 USD, tavan yüz otuz dolar. Lead başına 0,015 USD. İkizde ve kapıda bu etkinliğe özel bir şey yok." (26 kelime, 100 bin tahmini düşer) |
 | 4 | 1:00 İkiz | 45 sn → 35 sn | 10 sn | İkinci paragraf ("Sağdaki Son karar kartında..." ile başlayan) düşer, "Son karar" kartı gösterilmez. (49 kelime kalır) |
 
 Toplam kesilebilir süre: 50 sn.
@@ -167,7 +167,7 @@ Kısa kalırsa: Güvenlik kapısına +10 sn. Sekme 2'de "Devir" kartını göste
 | {demo_lead_id_basvuru} | Sekme 5 adresi (yalnızca demo lead'de başvuru yoksa) | 2:20 |
 | {kapi_ret} | `/gate`, "Ret" kutusu (kayıt yalnızca retleri tuttuğu için "Kayıt" ile aynı) | 2:45 |
 | {defter_sayfasi} | Sekme 6 adresi (`/ledger`) | 3:20 |
-| {defter_toplam} | Defter sayfası, toplam sipariş (son ölçüm 14, 29.11 06:50 UTC) | 3:20 |
+| {defter_toplam} | Defter sayfası, toplam sipariş (son ölçüm 14, 29.11 09:35 UTC) | 3:20 |
 | {defter_eslesen} | Defter sayfası, organizatör kaydı, bizim kaydımız ve müşterinin evetiyle eşleşen sipariş (son ölçüm 14) | 3:20 |
 | {skorlanan_sonuc} | `/calibration`, "Skorlanan sonuç" kutusu | 3:45 |
 | {brier_ilk} | `/calibration` grafiğinin ilk günü (ana sayfa Brier kartında da var) | 3:45 |
