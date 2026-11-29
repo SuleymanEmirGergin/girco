@@ -57,6 +57,7 @@ services:
       VOICE_ROTATION: ${VOICE_ROTATION:-false}
       MATCHMAKING: ${MATCHMAKING:-false}
       FAST_REPLY: ${FAST_REPLY:-false}
+      EVAL_SNAPSHOTS: ${EVAL_SNAPSHOTS:-false}
       KILL_FILE: /app/control/KILL
     volumes:
       - control:/app/control
