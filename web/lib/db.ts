@@ -167,12 +167,12 @@ export async function getGate() {
 
 export type LedgerRow = {
   quote_id: string | null; order_id: string | null; lead_id: string | null; amount_usd: string | null; approval_id: string | null; state: string | null;
-  payment_status: string | null; created_at: string | null; status: "matched" | "mismatch" | "missing_local" | "missing_server";
+  payment_status: string | null; created_at: string | null; status: "matched" | "reconciled" | "mismatch" | "missing_local" | "missing_server";
   diff: string[]; yes_event_id: string | null; yes_kind: "approval" | "call" | null; prev_hash: string | null; hash: string | null;
 };
 export type Ledger = {
   checked_at: string; chain_ok: boolean;
-  totals: { orders: number; matched: number; usd: string; matched_usd: string; all_yes: boolean; mismatch?: number; missing_server?: number };
+  totals: { orders: number; matched: number; usd: string; matched_usd: string; all_yes: boolean; mismatch?: number; missing_server?: number; missing_local?: number; reconciled?: number; reconciled_usd?: string };
   audit: { count: number; sample: { type: string | null; code: string | null; lead_id: string | null; at: string | null }[] } | null;
   rows: LedgerRow[];
 };

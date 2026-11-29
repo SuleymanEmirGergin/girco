@@ -130,3 +130,73 @@ Süre daralırsa sırayla düşer: denetim örnek kartı → sahte sandbox uçla
 - `/audit` girdi şeması belgelenmemiş ve şu an boş; "0 ihlal" iddiası "denetim kaydında 0 girdi" demektir, sayfa da öyle yazar.
 - Sunucu, iptal edilen siparişi `/orders`'tan siler mi, `state` mi değiştirir: silerse zincir (haklı olarak) kopuk görünür.
 - Canlıda iki siparişin yerel `orders` satırı var mı doğrulanmadı; yoksa `missing_local` görünür, evet bağı onay olayından kurulur.
+
+## 8. Uzlaştırma (sonradan eklendi)
+
+**Sorun.** Canlıda `order_ed45f76859b76daa` (lead_003, $169) `missing_local` görünüyor. Sipariş, agent'ın onay→sipariş yolu ve canlı DB var olmadan önce elle yapılan onay akışı denemesinden kaldı (`docs/sandbox/mapping.md` §7). `_refresh_leads` lead'i `won` yapıyor ama `orders` satırı yazmıyor; `quotes` satırı da büyük olasılıkla yok. Elle DB yazımı yok: düzeltme kodda. Bu bölüm §3 tablosu ve §4 başlık kuralıyla çeliştiği yerde onların yerine geçer.
+
+### 8.1 Kanıt koşulu (hepsi birden)
+
+Sunucu siparişinden yerel satır yalnızca şunlar tutuyorsa yazılır:
+
+1. Siparişte `order_id`, `lead_id`, `quote_id`, `approval_id` dolu; `_usd(amount_usd)` okunuyor; `_dead(state)` değil.
+2. **Bizim `events` tablomuzda** müşteri onay olayı var ve üçü de aynı: `events.lead_id == lead_id`, yükteki `approval_id == approval_id`, yükteki `quote_id == quote_id`. Olay süzgeci türe tek başına bağlı değil: `e.type = 'approval' or e.payload->'raw'->>'event_type' = 'customer.approval_recorded'` (tek parça `_IS_APPROVAL`). Süzgeç "yükünde `approval_id` olan her olay" **değildir**: sunucunun sipariş olayı da bu alanı taşıyabilir ve sunucuyu sunucuyla kanıtlamış oluruz.
+3. Lead'in hiç `orders` satırı yok (`pending` dahil; `lead_id` tekil).
+
+"Teklif bizim `quotes` tablomuzda olsun" koşulu **konmadı**: bu sipariş için tutmaz. Kanıt tekliften değil, kendi olay kaydımızdaki müşteri evetinden gelir. `GET /quotes/{id}` de çağrılmaz: o da sunucudur, bağımsız kanıt eklemez.
+
+Dürüst sınır: tutarı kendi kaydımızdan doğrulayamayız (onay olayı tutar taşımaz). Bu yüzden satır `matched` sayılmaz, ayrı durum alır: **`reconciled`**, sayfada **"Sonradan kaydedildi"**. Kanıtı: evet bizim kaydımızdan, tutar sunucudan kopyalandı. Kopya o andan sonra donar; sunucu tutarı sonradan değiştirirse satır `mismatch` olur (diff kontrolleri bu satırda da çalışır), zincir de ayrıca yakalar.
+
+### 8.2 Ne yazılır, nerede
+
+`agent/ledger.py` içinde `reconcile(conn, server, approvals)`; `run` içinde sunucu çekildikten sonra, `local_orders`/`match`'ten **önce** çağrılır (aynı çalışmada satır `reconciled` görünür). `_approvals` üçüncü alan olarak `quote_id` döner (`match` ilk iki alanı kullanmaya devam eder). Her aday için tek `conn.transaction()`:
+
+```sql
+insert into orders (lead_id, quote_id, yes_event_id, decision_id, order_id, status, raw, created_at)
+values (%s, %s, %s, null, %s, 'confirmed', %s, coalesce(%s, now())) on conflict (lead_id) do nothing
+-- yalnız rowcount == 1 ise:
+insert into quotes (quote_id, lead_id, ticket_type, price, currency, raw)
+values (%s, %s, %s, %s, 'USD', %s) on conflict (quote_id) do nothing
+```
+
+`orders.raw = {"source": "ledger_reconcile", "order": <sunucu sipariş dict'i>}`, `quotes.raw = {"source": "ledger_reconcile"}`, `ticket_type = tier_id or "unknown"`, `created_at` = sunucunun `created_at`'i (`datetime.fromisoformat`, okunamazsa `None`). `local_orders` sorgusuna `o.raw->>'source' = 'ledger_reconcile'` sütunu eklenir (`reconciled`), `yes_kind` de `_IS_APPROVAL` ile hesaplanır. `match`: `status = "mismatch" if diff else "reconciled" if lo.get("reconciled") else "matched"`.
+
+Tekrarlanabilirlik: ikinci çalışmada lead'in satırı vardır, `on conflict` hiçbir şey yapmaz. Koşulu tutmayan sipariş için hiçbir şey yazılmaz, `missing_local` kalır. Organizatöre yine yalnız GET; şema, `db.py`, `executor.py`, `loop.py` değişmez. Defterin `kv` dışına yazdığı tek yer budur.
+
+`totals`'a üç alan: `reconciled`, `reconciled_usd`, `missing_local` (iptal olmayan `missing_local` satır sayısı). `matched`/`matched_usd` anlamı değişmez (tutarı bağımsız doğrulananlar); `all_yes` değişmez (`reconciled` satırın eveti doludur).
+
+**`orders`'ı okuyan diğer yerler** (hepsi doğru sonuç verir, sunucu bu satışı sayıyor):
+- `getMetrics` (gelir, sipariş sayısı): `quotes` satırı da yazıldığı için ana sayfa geliri $258, sipariş 2 olur. İstenen bu.
+- `gate_context` "lead'in siparişi var" ve `_reserve_order`: lead'e ikinci sipariş açılamaz. Doğru (lead zaten `won`).
+- `getSignals`, `getStory`: `created_at` sunucudan geldiği için satış "şimdi olmuş" gibi görünmez.
+- `getDaily`: `decisions` ile iç birleştirme yapar, `decision_id` boş olduğundan bu satış günlük grafiğe **girmez**. Kabul edildi (karar kaydı yok, gün uydurulmaz).
+- `loop.py` `avg(price)`: gerçek satış fiyatı ortalamaya girer; zararsız.
+
+### 8.3 Sahne cümlesi kuralı
+
+Uzlaştırmadan sonra hâlâ `missing_local` kalan canlı sipariş gerçek bir tutarsızlıktır (olay yok, başka lead/teklifin onayı, ya da lead'in başka siparişi var): **cümle gizlenir**. İptal edilmiş `missing_local` dolar eklemez, cümleyi gizlemez. `fail` sırası (yeni satır 4.):
+
+1. `totals.orders === 0` → "Henüz sunucu siparişi yok"
+2. `mismatch > 0` → "Sunucuyla uyuşmayan sipariş var"
+3. `!all_yes` → "Eveti bulunmayan sipariş var"
+4. `(totals.missing_local ?? 0) > 0` → **"Bizde kaydı olmayan sipariş var"**
+5. `missing_server > 0` → "Sunucuda görünmeyen sipariş var"
+6. Gerisi aynı: denetim okunamadı / N girdi / sipariş zinciri / kapı zinciri / güncel değil.
+
+Sayfa: `STATUS_LABEL.reconciled = "Sonradan kaydedildi"`, hap `accent` (hata değil), yanında dim not "tutar sunucudan". "Eşleşen tutar" değeri `matched_usd` kalır; alt yazı `reconciled > 0` ise "sunucu toplamı $258 · $169 sonradan kaydedildi". "Sipariş" alt yazısı "birebir eşleşti · 1 sonradan kaydedildi".
+
+### 8.4 Dosyalar ve testler (çakışma yok)
+
+**Python:** `agent/ledger.py`, `tests/test_ledger.py`.
+1. Onay olayı (lead, teklif, onay no) bizdeyse `run` bir `orders` + bir `quotes` satırı yazar; satır `reconciled`, `yes_event_id` olayın kimliği, `totals.reconciled == 1`, `matched` artmaz, `missing_local == 0`, `raw.source` doğru.
+2. İkinci `run`: satır sayıları aynı, satır değişmemiş.
+3. Onay olayı yok (ya da siparişte `approval_id` boş) → hiçbir şey yazılmaz, `missing_local`, `all_yes` yanlış.
+4. Onay başka lead'in ya da başka teklifin → yazılmaz, `totals.missing_local == 1`.
+5. İptal edilmiş sipariş → yazılmaz, `totals.missing_local == 0`.
+6. Lead'in yerel satırı zaten var (başka teklif; ayrıca `pending`) → yazılmaz, mevcut satır dokunulmamış.
+7. Olay `type = 'other'` ama ham `event_type = customer.approval_recorded` → yazılır. Yükünde `approval_id` olan başka türde olay → yazılmaz.
+8. `match` (saf): `reconciled` yerel satır + tutar farkı → `mismatch`; farksız → `reconciled`, `matched_usd`'ye girmez.
+
+**Web:** `web/lib/db.ts` (yalnız tipler: `status`'a `"reconciled"`, `totals`'a `reconciled?`, `reconciled_usd?`, `missing_local?`), `web/app/ledger/page.tsx` (§8.3). Test: `tsc` + lint; `fail` sırası sayfa içinde kaldığı için birim testi yok, canlıda gözle doğrulanır.
+
+Kapsam dışı (bilerek): `incident` kaydı (köken `orders.raw`'da), `getDaily`'ye gün atama, `/quotes/{id}` okuması, `decisions` satırı uydurma.
