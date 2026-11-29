@@ -1141,6 +1141,8 @@ async def _post_sale(ctx: Ctx, conn, blocked: set[str], st: TickStats) -> None:
     rows = await (await conn.execute(
         "select l.lead_id, array(select distinct d.goal from decisions d where d.lead_id = l.lead_id"
         " and d.goal = any(%s)) from leads l where l.status = 'won' and l.owner = 'agent'"
+        # a real order only: a seeded 'booked' stage with an unknown order list is won without one
+        " and (exists (select 1 from orders o where o.lead_id = l.lead_id) or l.persona->'has_order' = 'true')"
         " and not exists (select 1 from decisions d where d.lead_id = l.lead_id and d.status = 'pending')"
         # a no or a stop since the sale (any at all when there is no local order row) ends the sequence
         " and not exists (select 1 from events e where e.lead_id = l.lead_id"
@@ -1208,7 +1210,7 @@ async def _post_sale_lead(ctx: Ctx, conn, lead_id: str, used: set[str], st: Tick
         await ctx.port.end_call(lead_id, res.call_id, disposition(intent, False), f"{a.idem_key}|end")
     except Exception as e:  # the sandbox times the call out by itself
         await db.incident(conn, lead_id, "end_call_failed", {"call_id": res.call_id, "error": repr(e)[:500]})
-    if ch and intent not in ("no", "opt_out"):
+    if ch and res.reply_text and intent not in ("no", "opt_out"):
         _tally(st, (await _post_sale_step(ctx, conn, lead_id, "post_sale_follow_up", ch))[0])
     return status
 

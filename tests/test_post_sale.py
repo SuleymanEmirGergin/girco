@@ -93,3 +93,16 @@ async def test_no_voice_means_no_call_and_no_written_channel_means_nothing(env, 
     port = StubPort([won(channels)], call_replies=[("Teşekkürler", True)])
     await run(env, port, 3)
     assert kinds(port) == expected
+
+
+async def test_a_call_without_a_spoken_reply_gets_no_follow_up(env):
+    port = StubPort([won()])  # no call_replies: the call gets no answer
+    await run(env, port, 3)
+    assert kinds(port) == ["send", "crm:touchpoint", "call", "crm:call_summary", "end_call"]
+
+
+async def test_a_won_lead_without_an_order_gets_nothing(env):
+    port = StubPort([Lead(lead_id="L1", region="EU", channels=["whatsapp", "voice"],
+                          persona={"lang": "tr", "deal_stage": "booked"})], call_replies=[("Teşekkürler", True)])
+    await run(env, port, 3)
+    assert kinds(port) == []
