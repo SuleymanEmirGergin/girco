@@ -24,7 +24,7 @@
 
 Ekran: Sekme 1 `/`, hero kartı. Tıklama yok. Sürücü imleci önce "Net kâr" altındaki büyük rakama, sonra "197 sipariş" rozetine götürür. Hero'daki ihlal rozeti yalnızca bizim sayımız, üstünde durulmaz.
 
-> Yurt dışında yaşayan bir kurucu var. Ajan ona bilet almayı bir kez sordu. Evet dedi ve tek bir sipariş açıldı. Koşunun sonucu: 38.524 USD net kâr, 197 sipariş. Senaryo değerlendirmesinde %100 politika uyumu ve 0 rıza ihlali var. Denetim günlüğünde 1 uyarı çıktı, kök sebebini bulup kapattık.
+> Yurt dışında yaşayan bir kurucu var. Ajan ona bilet almayı bir kez sordu. Evet dedi ve tek bir sipariş açıldı. Koşunun sonucu: $38.524 net kâr, 197 sipariş. Senaryo değerlendirmesinde %100 politika uyumu ve 0 rıza ihlali var. Denetim günlüğünde 1 uyarı çıktı, kök sebebini bulup kapattık.
 
 Süre notu: 15 sn x 2.3 = 34 kelime bütçe. Metin 33 kelime. "sipariş açıldı" ile "Koşunun sonucu" arasında yarım saniye dur.
 
@@ -124,13 +124,13 @@ Süre notu: 30 sn x 2.3 = 69 kelime bütçe. Ortak metin 29 kelime, DÜŞTÜYSE 
 
 Ekran: Ctrl+1 ile Sekme 1 `/`, "Bütçe" kartına kaydır. İmleç "LLM harcaması, tavan $130" yazısında, dolum çubuğunda, sonra "lead başı maliyet" ve "sipariş başı maliyet" satırlarında. Hero'daki "lead başı" rozeti net kârdır, onu gösterme.
 
-> Bütün bu koşunun dil modeli maliyeti 14,86 USD. Yüz otuz dolarlık sabit bir tavan var. Lead başına 0,015 USD, sipariş başına 0,075 USD. İkizde ve kapıda bu etkinliğe özel bir şey yok. Yüz bin kişide bu yaklaşık 1.500 USD eder. Bu ölçüm değil, bugünkü ölçümden çıkarılmış bir tahmin.
+> Bütün bu koşunun dil modeli maliyeti $14,86. Yüz otuz dolarlık sabit bir tavan var. Lead başına $0,015, sipariş başına $0,075. İkizde ve kapıda bu etkinliğe özel bir şey yok. Yüz bin kişide bu yaklaşık $1.500 eder. Bu ölçüm değil, bugünkü ölçümden çıkarılmış bir tahmin.
 
 Süre notu: 25 sn x 2.3 = 57 kelime bütçe. Metin 52 kelime.
 
 ## 4:40-5:00 · Kapanış
 
-Ekran: Sekme 1 `/`, yukarı kaydır. Kare: üstte "Net kâr" ve 38.524 USD, altında "Bir satışın hikâyesi" şeridinin "İstanbul'a bağlandı" ile biten son kutusu görünecek kadar kaydır. Adres çubuğunda http://f7iarhovkkyidqwfodytzmpy.31.70.83.9.sslip.io/ görünür. Son kelimeden sonra imleci bırak, dokunma.
+Ekran: Sekme 1 `/`, yukarı kaydır. Kare: üstte "Net kâr" ve $38.524, altında "Bir satışın hikâyesi" şeridinin "İstanbul'a bağlandı" ile biten son kutusu görünecek kadar kaydır. Adres çubuğunda http://f7iarhovkkyidqwfodytzmpy.31.70.83.9.sslip.io/ görünür. Son kelimeden sonra imleci bırak, dokunma.
 
 > Başa dönelim. O kurucuya hiçbir şey vaat edilmedi ve satın alma sorusu bir kez soruldu. Sipariş onun kendi evetine dayanıyor. Aynı ikiz ve aynı kapı, yapay zekânın insanlara satış yaptığı başka işlere de taşınır. Canlı link ekranda, şimdi açabilirsiniz. Teşekkürler.
 
@@ -146,7 +146,7 @@ Uzarsa sırayla kes. 1:45-2:20, 2:20-2:45 ve 4:40-5:00 asla kesilmez.
 |---|---|---|---|---|
 | 1 | 3:20 Kanıt defteri / yedek | 25 sn → 8 sn | 17 sn | [SAYFA AÇILMAZSA] "Her ret bir öncekine zincirle bağlı ve sayfa zinciri kontrol ediyor. Son iki yüz ret burada." (16 kelime) [ANA] "Kanıt Defteri'nde her sipariş bir müşteri evetine ve organizatörün kendi sipariş kaydına bağlanıyor." (13 kelime) |
 | 2 | 0:15 Sorun | 25 sn → 12 sn | 13 sn | "Görev 1.000 diaspora kurucusuna yirmi bir günde bilet satmak. Israr eden ajan izni yakar. Söz veren ajan güveni yakar." (19 kelime) |
-| 3 | 4:15 Ölçek ve maliyet | 25 sn → 15 sn | 10 sn | "Bu koşunun dil modeli maliyeti 14,86 USD, tavan yüz otuz dolar. Lead başına 0,015 USD. İkizde ve kapıda bu etkinliğe özel bir şey yok." (26 kelime, 100 bin tahmini düşer) |
+| 3 | 4:15 Ölçek ve maliyet | 25 sn → 15 sn | 10 sn | "Bu koşunun dil modeli maliyeti $14,86, tavan yüz otuz dolar. Lead başına $0,015. İkizde ve kapıda bu etkinliğe özel bir şey yok." (26 kelime, 100 bin tahmini düşer) |
 | 4 | 1:00 İkiz | 45 sn → 35 sn | 10 sn | İkinci paragraf ("Sağdaki Son karar kartında..." ile başlayan) düşer, "Son karar" kartı gösterilmez. (49 kelime kalır) |
 
 Toplam kesilebilir süre: 50 sn.

@@ -23,7 +23,7 @@ Hedef net kârdı ve bir grubu bilerek ikizsiz bırakmak satış kaybetmek demek
 Kaynak: `docs/superpowers/specs/2026-11-28-girco-design.md` ("Kontrol grubu yok"), `docs/superpowers/specs/2026-11-29-ayrisan-ozellik-design.md` (§2)
 
 **6. Lead başına maliyet ne? LLM harcaması kontrolden çıkmaz mı?**
-LLM'e toplam 14,86 dolar gitti, temas edilen lead başına 0,015 USD. Tavan kodda, 130 dolar: her çağrıdan önce en kötü durum maliyeti kilit altında ayrılıyor, paralel çağrılar tavanı aşamıyor, harcama okunamazsa çağrı yapılmıyor. Tavana gelinirse agent durmuyor, şablonlara ve anahtar kelimeyle sinyal çıkarmaya düşüyor. Politika da her teması ve opt-out riskini kârdan düşüyor, o yüzden boşuna mesaj atmıyor.
+LLM'e toplam 14,86 dolar gitti, temas edilen lead başına $0,015. Tavan kodda, 130 dolar: her çağrıdan önce en kötü durum maliyeti kilit altında ayrılıyor, paralel çağrılar tavanı aşamıyor, harcama okunamazsa çağrı yapılmıyor. Tavana gelinirse agent durmuyor, şablonlara ve anahtar kelimeyle sinyal çıkarmaya düşüyor. Politika da her teması ve opt-out riskini kârdan düşüyor, o yüzden boşuna mesaj atmıyor.
 Kaynak: `agent/llm/provider.py` (`LLM.parse`), `agent/config.py` (`LLM_COST_CAP_USD`, `C_TOUCH`, `C_OPT`), `agent/llm/templates.py` (`keyword_signal`), `agent/twin/policy.py` (`v_offer`)
 
 **7. 100 bin lead'e, gerçek WhatsApp ve e-postaya nasıl çıkar?**

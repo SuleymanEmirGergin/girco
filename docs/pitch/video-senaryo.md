@@ -38,7 +38,7 @@ Geçişler: bir sonraki nesneye itme (push-into). Bölüm başlıkları kelime k
 | # | Zaman | Sayfa | Kayıt | Ekran yazısı | Anlatım | Geçiş |
 |---|---|---|---|---|---|---|
 | 2 | 0:08-0:15 | `/` | İmleç yok, hero yavaş itilir | Bölüm başlığı | "Yurtdışındaki bir kurucuya biletini tam bir kez sorduk. Evet dedi ve tek bir sipariş oluştu." (16) | Rakamlara yakınlaş |
-| 3 | 0:15-0:22 | `/` | Hero rakamlarına zoom | Sayaçlar: 38.524 USD, 197, %100 | "Toplamda 197 sipariş, 38.524 USD net kâr ve senaryo değerlendirmesinde %100 politika uyumu." (13) | "tüm lead'ler →" bağlantısına itme |
+| 3 | 0:15-0:22 | `/` | Hero rakamlarına zoom | Sayaçlar: $38.524, 197, %100 | "Toplamda 197 sipariş, $38.524 net kâr ve senaryo değerlendirmesinde %100 politika uyumu." (13) | "tüm lead'ler →" bağlantısına itme |
 
 **2 İkiz kurucuyu tanıyor (0:22-0:44)**
 | # | Zaman | Sayfa | Kayıt | Ekran yazısı | Anlatım | Geçiş |
@@ -81,7 +81,7 @@ Geçişler: bir sonraki nesneye itme (push-into). Bölüm başlıkları kelime k
 **8 Maliyet ve kapanış (2:16-2:30)**
 | # | Zaman | Sayfa | Kayıt | Ekran yazısı | Anlatım | Geçiş |
 |---|---|---|---|---|---|---|
-| 18 | 2:16-2:23 | `/` | BudgetCard'a zoom | 14,86 USD, lead başı 0,015 USD, tavan | "Lead başı maliyet 0,015 USD, sabit tavanın altında. Yüz bin lead için bu hesap ölçüm değil, tahmin." (16) | Hero'ya itme |
+| 18 | 2:16-2:23 | `/` | BudgetCard'a zoom | $14,86, lead başı $0,015, tavan | "Lead başı maliyet $0,015, sabit tavanın altında. Yüz bin lead için bu hesap ölçüm değil, tahmin." (16) | Hero'ya itme |
 | 19 | 2:23-2:30 | `/` | Hero, SaleStory şeridi, alt köşede bağlantı | http://f7iarhovkkyidqwfodytzmpy.31.70.83.9.sslip.io/ | "Hiçbir şey vaat edilmedi, soru bir kez soruldu. Sipariş kurucunun kendi evetine dayanıyor." (13) | Müzik biter |
 
 Yedek anlatımlar: MATCHMAKING kapalıysa çekim 9-10 yerine `/gate` içinde reddedilen "görüşme onaylandı" tipi ifade satırı: "Kapı, görüşme sözü veren cümleleri reddeder." Kapı bölümünde Kanıt Defteri yalnızca canlıysa ek 6 sn (çekim 12'ye eklenir, anlatımda yalnız ekranda gerçekten görünen söylenir). Defter yoksa anlatımda "hash" ve "satır satır eşleşme" geçmez. "Sıfır ihlal" denmez. Denetim günlüğündeki 1 uyarı sorulursa açıkça söylenir. Gizli senaryolar için "geçti" denmez.
@@ -115,4 +115,4 @@ Yedek anlatımlar: MATCHMAKING kapalıysa çekim 9-10 yerine `/gate` içinde red
 1080p müziksiz ve müzikli, bölüm klipleri (8 dosya), `.srt`, kapak png, `bolumler.txt` (başlangıçlar m:ss), `paylasim-mesaji.txt`, `sahne-sayfa.md` (bölüm, çekim ve gösterilen rota tablosu, site değişirse hangi çekimin yeniden kaydedileceği buradan bulunur), `wiro-harcama.md`. Ses: -16 LUFS, tepe ≤ -1 dBTP, konuşma altında müzik -21 dB, boşlukta -13 dB. Wiro maliyet tahmini: {wiro_tahmin}. Ses denetimi earshot ile yapılır (kesik, LUFS, tepe, müzik seviyesi). Render ve kayıt demo dondurmasından sonra koordinatörde.
 
 ---
-Yer tutucular: 38.524 USD 197 %100 0 1 {kapi_kayit} 5 0,29 0,26 14,86 USD 0,015 USD http://f7iarhovkkyidqwfodytzmpy.31.70.83.9.sslip.io/ lead_014 lead_470 {wiro_tahmin} {video_ts_kanca} {video_ts_problem} {video_ts_hikaye} {video_ts_ikiz} {video_ts_siparis} {video_ts_basvuru} {video_ts_kapi} {video_ts_defter} {video_ts_kalibrasyon} {video_ts_maliyet} {video_ts_kapanis} {video_ts_panel}
+Yer tutucular: {net_kar} {siparis} {politika_uyumu} {riza_ihlali} {denetim_uyari} {kapi_kayit} {kapi_ret} {brier_ilk} {brier_son} {llm_harcama} {lead_basi_maliyet} {canli_link} {demo_lead_id} {demo_lead_id_basvuru} {wiro_tahmin} {video_ts_kanca} {video_ts_problem} {video_ts_hikaye} {video_ts_ikiz} {video_ts_siparis} {video_ts_basvuru} {video_ts_kapi} {video_ts_defter} {video_ts_kalibrasyon} {video_ts_maliyet} {video_ts_kapanis} {video_ts_panel}
