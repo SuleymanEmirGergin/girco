@@ -1289,7 +1289,9 @@ async def _post_sale_lang(ctx: Ctx, conn, lead_id: str) -> str:
     bl = bilingual_lang(texts, p, also_speaks)
     if bl in ("tr", "en"):  # the lead's explicit request wins
         return bl
-    if thread_lang(texts, p) == "mixed" or (bl == BILINGUAL and any(t and has_english(t) for t in texts)):
+    # under BILINGUAL_MODE a Turkish lead who also speaks English gets both, as its sales messages would
+    if thread_lang(texts, p) == "mixed" or (bl == BILINGUAL and (
+            ctx.settings.BILINGUAL_MODE or any(t and has_english(t) for t in texts))):
         return BILINGUAL
     return dominant_lang(texts, p) or p[:2].lower()
 

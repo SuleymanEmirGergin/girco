@@ -106,3 +106,15 @@ async def test_a_won_lead_without_an_order_gets_nothing(env):
                           persona={"lang": "tr", "deal_stage": "booked"})], call_replies=[("Teşekkürler", True)])
     await run(env, port, 3)
     assert kinds(port) == []
+
+
+@pytest.mark.parametrize("mode, lang", [(True, "bilingual"), (False, "tr")])
+async def test_a_bilingual_persona_with_a_turkish_thread_under_bilingual_mode(env, mode, lang):
+    # sc_08: a Turkish-primary lead who also speaks English, whose replies were all Turkish
+    lead = Lead(lead_id="L1", region="US", channels=["whatsapp", "voice"],
+                persona={"lang": "tr", "also_speaks": ["tr-TR", "en-US"], "deal_stage": "booked", "has_order": True})
+    port = StubPort([lead], batches=[[ev("e1", "L1", "Merhaba, bilet için teşekkür ederim, çok güzel", day=0)]])
+    ctx = await boot(env, port, Router(Signal=sure_signal))
+    ctx.settings = ctx.settings.model_copy(update={"POST_SALE": True, "BILINGUAL_MODE": mode})
+    await loop.tick(ctx)
+    assert [w[3] for w in port.sent_to("L1")] == [fallback_message("post_sale_confirm", "whatsapp", lang)]
