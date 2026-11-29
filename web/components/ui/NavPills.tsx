@@ -8,6 +8,7 @@ const NAV: { href: string; label: string; icon: IconName }[] = [
   { href: "/leads", label: "Leadler", icon: "users" },
   { href: "/gate", label: "Kapı", icon: "shield-check" },
   { href: "/ledger", label: "Kanıt", icon: "receipt" },
+  { href: "/skor", label: "Skor", icon: "trophy" },
   { href: "/calibration", label: "Kalibrasyon", icon: "target-arrow" },
   { href: "/panel", label: "Panel", icon: "bulb" },
 ];

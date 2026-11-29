@@ -774,3 +774,21 @@ async def test_voice_candidates_are_written_repliers_never_called(env):
                      " values ('L3', 1, 'call', 'voice', 'team', '{}', 'denied')")
     async with env.pool.connection() as conn:
         assert await loop._voice_candidates(conn) == {"L1"}
+
+
+@pytest.mark.parametrize("on", [True, False])
+async def test_eval_snapshots_flag_gates_the_scoreboard_call(env, on):
+    class Scored(StubPort):
+        async def evaluate(self, idem_key):
+            self.writes.append(("evaluate", idem_key))
+            return {"metrics": {"scenarios_evaluated": 1, "scenarios_passed": 1}, "results": []}
+
+        async def list_scenarios(self):
+            return [{"id": "sc_01", "title": "One"}]
+
+    port = Scored([lead("L1")])
+    ctx = await boot(env, port, Router(Signal=sure_signal))
+    ctx.settings = ctx.settings.model_copy(update={"EVAL_SNAPSHOTS": on})
+    await loop.tick(ctx)
+    assert len([w for w in port.writes if w[0] == "evaluate"]) == on
+    assert (rows(env.conn, "select count(*) from kv where key = 'eval'") == [(1,)]) == on

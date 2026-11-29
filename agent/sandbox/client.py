@@ -413,3 +413,11 @@ class HttpSandbox(SandboxPort):
         """Raw server audit entries; the shape is not in the OpenAPI, so they stay opaque dicts."""
         items, _ = await self._pages(f"/runs/{await self._run()}/audit", {"limit": min(PAGE_LIMIT, 200)})  # server caps at 200
         return items
+
+    async def evaluate(self, idem_key: str) -> dict:
+        """POST /dev/evaluate, raw answer (shape undocumented). The body is always {}: the OpenAPI requires one."""
+        return await self._call("POST", "/dev/evaluate", idem_key=_need_key(idem_key), json={})
+
+    async def list_scenarios(self) -> list[dict]:
+        """Raw Scenario dicts: {id, title, lead_id, ...}."""
+        return await self._call("GET", "/scenarios", parse=lambda d: list(d["data"]))

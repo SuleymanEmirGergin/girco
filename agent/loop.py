@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 from psycopg.types.json import Jsonb
 
-from agent import db, ledger, matchmaking, memory
+from agent import db, evaluate, ledger, matchmaking, memory
 from agent.config import Settings
 from agent.contracts import (
     Event, ProposedAction, SandboxFatal, SandboxForbidden, SandboxPort, SandboxRetryable,
@@ -262,6 +262,8 @@ async def tick(ctx: Ctx) -> TickStats:
         await _step(conn, "refit_failed", _refit(ctx, conn))
         await _step(conn, "priority_failed", _priority(ctx, conn))
         await _step(conn, "panel_failed", _panel(ctx, conn))
+        if ctx.settings.EVAL_SNAPSHOTS:
+            await _step(conn, "evaluate_failed", evaluate.run(ctx, conn))
     return st
 
 
