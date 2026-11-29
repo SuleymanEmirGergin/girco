@@ -9,7 +9,7 @@ import { Icon } from "@/components/ui/Icon";
 export const dynamic = "force-dynamic";
 
 const DIFF_LABEL: Record<string, string> = { duplicate: "mükerrer", amount: "tutar", approval_id: "onay", order_id: "sipariş no", lead_id: "lead" };
-const STATUS_LABEL = { matched: "Eşleşti", mismatch: "Uyuşmuyor", missing_local: "Yalnız sunucuda", missing_server: "Yalnız bizde" };
+const STATUS_LABEL = { matched: "Eşleşti", reconciled: "Sonradan kaydedildi", mismatch: "Uyuşmuyor", missing_local: "Yalnız sunucuda", missing_server: "Yalnız bizde" };
 
 export default async function LedgerPage() {
   const [{ ledger, chainOk }, g] = await Promise.all([getLedger(), getGate()]);
@@ -27,6 +27,7 @@ export default async function LedgerPage() {
     totals.orders === 0 ? "Henüz sunucu siparişi yok"
     : (totals.mismatch ?? 0) > 0 ? "Sunucuyla uyuşmayan sipariş var"
     : !totals.all_yes ? "Eveti bulunmayan sipariş var"
+    : (totals.missing_local ?? 0) > 0 ? "Bizde kaydı olmayan sipariş var"
     : (totals.missing_server ?? 0) > 0 ? "Sunucuda görünmeyen sipariş var"
     : audit === null ? "Sunucu denetim kaydı okunamadı"
     : audit.count > 0 ? `Sunucu denetim kaydında ${audit.count} girdi`
@@ -38,6 +39,7 @@ export default async function LedgerPage() {
   const serverRows = rows.filter((r) => r.status !== "missing_server");
   const yes = serverRows.filter((r) => r.yes_event_id && r.status !== "mismatch").length;
   const usd = (v: string | null) => (v == null ? "–" : money(Number(v), "USD"));
+  const rec = totals.reconciled ?? 0;
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -49,8 +51,8 @@ export default async function LedgerPage() {
       </div>
       <Card>
         <div className="grid grid-cols-4 gap-6">
-          <Stat label="Eşleşen tutar" value={usd(totals.matched_usd)} sub={`sunucu toplamı ${usd(totals.usd)}`} />
-          <Stat label="Sipariş" value={`${totals.matched}/${totals.orders}`} sub="birebir eşleşti" />
+          <Stat label="Eşleşen tutar" value={usd(totals.matched_usd)} sub={`sunucu toplamı ${usd(totals.usd)}${rec > 0 ? ` · ${usd(totals.reconciled_usd ?? null)} sonradan kaydedildi` : ""}`} />
+          <Stat label="Sipariş" value={`${totals.matched}/${totals.orders}`} sub={`birebir eşleşti${rec > 0 ? ` · ${rec} sonradan kaydedildi` : ""}`} />
           <Stat label="Evete bağlı" value={`${yes}/${serverRows.length}`} />
           <Stat label="Sunucu ihlal kaydı" value={audit ? String(audit.count) : "–"} sub={audit ? undefined : "okunamadı"}
             tone={audit && audit.count > 0 ? "bad" : "neutral"} />
@@ -74,7 +76,8 @@ export default async function LedgerPage() {
                 <td className="mono px-3 py-2 text-dim">{r.approval_id || "–"}</td>
                 <td className="px-3 py-2">{r.state == null && r.payment_status == null ? "–" : `${r.state ?? "–"} · ${r.payment_status ?? "–"}`}</td>
                 <td className="px-3 py-2">
-                  <Pill tone={r.status === "matched" ? "accent" : "ink"}>{STATUS_LABEL[r.status]}</Pill>
+                  <Pill tone={r.status === "matched" || r.status === "reconciled" ? "accent" : "ink"}>{STATUS_LABEL[r.status]}</Pill>
+                  {r.status === "reconciled" && <span className="t13 ml-2 text-dim">tutar sunucudan</span>}
                   {r.status === "mismatch" && <span className="t13 ml-2 text-dim">{r.diff.map((d) => DIFF_LABEL[d] ?? d).join(", ")}</span>}
                 </td>
                 <td className="mono px-3 py-2 text-dim">{r.hash ? r.hash.slice(0, 10) : "–"}</td>

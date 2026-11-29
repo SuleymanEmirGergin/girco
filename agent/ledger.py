@@ -3,13 +3,16 @@
 Read-only against the organiser (GET /orders, GET /runs/{id}/audit). Each server order's immutable fields are
 hashed; kv["ledger_head"].seen remembers those hashes while the ledger is intact, so a past order whose amount,
 approval or owner changes, or that disappears, breaks it. The sorted prev_hash/hash chain is for display (the web
-checks its links against the head). The ledger never pauses, stops or sends anything.
+checks its links against the head). The ledger never pauses, stops or sends anything; its only write outside kv
+is reconcile().
 """
 import asyncio
 import hashlib
 import time
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+
+from psycopg.types.json import Jsonb
 
 from agent import db
 from agent.safety.gatelog import canonical_json
@@ -93,7 +96,7 @@ def _sum(rows: list[dict]) -> str:
 
 def match(chained: list[dict], local: list[dict], approvals: dict) -> tuple[list[dict], dict]:
     """Join server orders (chained) to local orders on quote_id.
-    approvals: our approval events {approval_id: (event_id, lead_id)}."""
+    approvals: our approval events {approval_id: (event_id, lead_id, quote_id)}."""
     by_quote = {lo["quote_id"]: lo for lo in local}
     used, rows = set(), []
     for o in chained:
@@ -118,7 +121,7 @@ def match(chained: list[dict], local: list[dict], approvals: dict) -> tuple[list
                 diff.append("order_id")
             if yes_kind == "approval" and lo["approval_id"] != o.get("approval_id"):
                 diff.append("approval_id")
-            status = "mismatch" if diff else "matched"
+            status = "mismatch" if diff else "reconciled" if lo.get("reconciled") else "matched"
         rows.append({"quote_id": q, "order_id": o.get("order_id"), "lead_id": o.get("lead_id"),
                      "amount_usd": _money(o.get("amount_usd")), "approval_id": o.get("approval_id"),
                      "state": o.get("state"), "payment_status": o.get("payment_status"),
@@ -135,9 +138,12 @@ def match(chained: list[dict], local: list[dict], approvals: dict) -> tuple[list
                          "yes_event_id": lo["yes_event_id"], "yes_kind": lo["yes_kind"],
                          "prev_hash": None, "hash": None})
     matched = [r for r in server_rows if r["status"] == "matched"]
+    reconciled = [r for r in server_rows if r["status"] == "reconciled"]
     totals = {"orders": len(server_rows), "matched": len(matched),
               "mismatch": sum(r["status"] == "mismatch" for r in server_rows), "missing_server": missing_confirmed,
               "usd": _sum(server_rows), "matched_usd": _sum(matched),
+              "reconciled": len(reconciled), "reconciled_usd": _sum(reconciled),
+              "missing_local": sum(r["status"] == "missing_local" and not _dead(r["state"]) for r in server_rows),
               "all_yes": all(r["yes_event_id"] and r["status"] != "mismatch" for r in server_rows)}
     return rows, totals
 
@@ -162,26 +168,66 @@ def audit_view(entries) -> dict | None:
 
 
 _APPROVAL_ID = "coalesce(e.payload->'raw'->'payload'->>'approval_id', e.payload->'raw'->'data'->>'approval_id')"
+_QUOTE_ID = "coalesce(e.payload->'raw'->'payload'->>'quote_id', e.payload->'raw'->'data'->>'quote_id')"
+# the customer's yes by its kind, never "any event carrying an approval_id": the server's order event carries one too
+_IS_APPROVAL = "(e.type = 'approval' or e.payload->'raw'->>'event_type' = 'customer.approval_recorded')"
+_SOURCE = "ledger_reconcile"
 
 
 async def local_orders(conn) -> list[dict]:
     rows = await (await conn.execute(
-        f"select o.quote_id, o.lead_id, o.order_id, q.price, o.yes_event_id, e.type, {_APPROVAL_ID}, o.status"
+        f"select o.quote_id, o.lead_id, o.order_id, q.price, o.yes_event_id, {_IS_APPROVAL}, {_APPROVAL_ID}, o.status,"
+        f" o.raw->>'source' = '{_SOURCE}'"
         " from orders o left join quotes q on q.quote_id = o.quote_id"
         " left join events e on e.event_id = o.yes_event_id where o.status <> 'pending' order by o.id")).fetchall()
     out = []
-    for quote_id, lead_id, order_id, price, yes_id, etype, approval_id, status in rows:
-        kind = "approval" if etype == "approval" else "call" if yes_id.startswith("msg:") else None
+    for quote_id, lead_id, order_id, price, yes_id, is_approval, approval_id, status, reconciled in rows:
+        kind = "approval" if is_approval else "call" if yes_id.startswith("msg:") else None
         out.append({"quote_id": quote_id, "lead_id": lead_id, "order_id": order_id, "amount": price,
-                    "yes_event_id": yes_id, "yes_kind": kind, "approval_id": approval_id, "status": status})
+                    "yes_event_id": yes_id, "yes_kind": kind, "approval_id": approval_id, "status": status,
+                    "reconciled": bool(reconciled)})
     return out
 
 
 async def _approvals(conn) -> dict:
     rows = await (await conn.execute(
-        f"select {_APPROVAL_ID}, e.event_id, e.lead_id from events e where e.type = 'approval'"
+        f"select {_APPROVAL_ID}, e.event_id, e.lead_id, {_QUOTE_ID} from events e where {_IS_APPROVAL}"
         " order by e.created_at")).fetchall()
-    return {a: (ev, lead) for a, ev, lead in rows if a}
+    return {a: (ev, lead, quote) for a, ev, lead, quote in rows if a}
+
+
+def _when(x):
+    try:
+        return datetime.fromisoformat(str(x))
+    except (TypeError, ValueError):
+        return None
+
+
+async def reconcile(conn, server: list[dict], approvals: dict) -> int:
+    """Write the local order (and quote) for a server order our own event log proves: the customer's recorded
+    yes for this very lead, quote and approval, and no order of ours for the lead yet. The amount is the server's
+    (an approval carries none), so the row shows as `reconciled`, never `matched`. Returns rows written."""
+    written = 0
+    for o in server:
+        oid, lead, quote, appr = (o.get(k) for k in ("order_id", "lead_id", "quote_id", "approval_id"))
+        amount = _usd(o.get("amount_usd"))
+        if not (oid and lead and quote and appr) or amount is None or _dead(o.get("state")):
+            continue
+        ev = approvals.get(appr)
+        if not ev or ev[1] != lead or ev[2] != quote:
+            continue
+        async with conn.transaction():
+            cur = await conn.execute(
+                "insert into orders (lead_id, quote_id, yes_event_id, decision_id, order_id, status, raw, created_at)"
+                " values (%s, %s, %s, null, %s, 'confirmed', %s, coalesce(%s, now())) on conflict (lead_id) do nothing",
+                (lead, quote, ev[0], oid, Jsonb({"source": _SOURCE, "order": o}), _when(o.get("created_at"))))
+            if cur.rowcount == 1:
+                await conn.execute(
+                    "insert into quotes (quote_id, lead_id, ticket_type, price, currency, raw)"
+                    " values (%s, %s, %s, %s, 'USD', %s) on conflict (quote_id) do nothing",
+                    (quote, lead, o.get("tier_id") or "unknown", amount, Jsonb({"source": _SOURCE})))
+                written += 1
+    return written
 
 
 async def run(conn, port) -> dict | None:
@@ -197,7 +243,9 @@ async def run(conn, port) -> dict | None:
     except Exception:
         audit = None  # the page then says "could not read", never "0 violations"
     chained = chain(server)
-    rows, totals = match(chained, await local_orders(conn), await _approvals(conn))
+    approvals = await _approvals(conn)
+    await reconcile(conn, server, approvals)  # before matching, so a written row shows as reconciled this run
+    rows, totals = match(chained, await local_orders(conn), approvals)
     head = await db.kv_get(conn, HEAD_KEY)
     ok = intact(head, server)
     prev = await db.kv_get(conn, KEY)
