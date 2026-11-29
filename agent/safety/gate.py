@@ -175,7 +175,12 @@ _STOP_ALL_RE = re.compile(
     r"|\babone\w*|\bkayd\w*|\bsil(?:in|iniz)?\b|\brahatsiz\w*|\bsikayet\w*|\bkvkk\b"
     r"|\ball\b|\bany\b(?!\s*more)|\banywhere\b|\bevery\w*|\bentirely\b|\bcompletely\b|\baltogether\b|\bnever\b"
     r"|\bever\b|\bunsubscribe\w*|\blists?\b|\bremove\b|\bdelete\b|\bleave\s+me\b|\bspam\w*|\bharass\w*|\breport\w*"
-    r"|\bgdpr\b|\blegal\b")
+    r"|\bgdpr\b|\blegal\b"
+    # other channels or ways, a list of channels, a generic message: not one channel
+    r"|\bbaska\w*|\bdiger\w*|\bayrica\b|\bya\s+da\b|\bveya\b|\bother\w*|\belse\b|\bnowhere\b|\banything\b|\bnothing\b"
+    r"|\bnor\b|\balso\b|\btoo\b|\bor\b|\bdone\b|\bmessag\w*|\bmesaj\w*|\bkapat\w*")
+# a generic contact verb: without "this channel" it stops every channel, whatever channel it also names
+_CONTACT_RE = re.compile(r"\bcontact\w*|\breach\w*|\biletisim\w*|\bulas\w*|\byaz\w*")
 # a buying refusal next to the stop: the lead must end closed, so it is not treated as channel-only
 _BUY_NO_RE = _word_re(["hayır", "istemiyorum", "istemiyoruz", "istemem", "ilgilenmiyorum", "ilgilenmiyoruz",
                        "vazgeçtim", "almayacağım", "almıyorum", "almam", "gerek yok", "reddediyorum",
@@ -187,7 +192,7 @@ _CHANNEL_RE = {
     "voice": re.compile(r"\bara(?:ma|yin|r)\w*|\btelefon\w*|\b(?:call|phone|ring|dial)\w*|\bsesli\b"),
 }
 _THIS_CHANNEL_RE = re.compile(
-    r"\bbu(?:\s+\w+)?\s+(?:kanal|numara|adres|hat|hesap)\w*|\bbura(?:dan|ya|da)\b"
+    r"\bbu(?:\s+[\w-]+)?\s+(?:kanal|numara|adres|hat|hesap)\w*|\bbura(?:dan|ya|da)\b"
     r"|\b(?:this|that)\s+(?:\w+\s+)?(?:channel|number|address|line|account|inbox)\b"
     r"|\b(?:me|us)\s+here\b|\b(?:on|via|through|over)\s+here\b")
 
@@ -198,6 +203,8 @@ def stop_scope(text: str | None, inbound: str | None) -> str | None:
     if not t or _STOP_ALL_RE.search(t) or _BUY_NO_RE.search(t):
         return None
     named = {c for c, rx in _CHANNEL_RE.items() if rx.search(t)}
+    if not _THIS_CHANNEL_RE.search(t) and _CONTACT_RE.search(t):
+        return None
     if _THIS_CHANNEL_RE.search(t):
         if not inbound:
             return None
