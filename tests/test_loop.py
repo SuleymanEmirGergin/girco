@@ -646,6 +646,17 @@ async def test_a_won_lead_that_said_no_is_not_reopened(env, intent):
     assert rows(env.conn, "select status from leads") == [("won",)]
 
 
+async def test_a_won_lead_that_was_frozen_is_not_reopened(env):
+    port = StubPort([booked(has_order=False)])
+    ctx = await boot(env, port)
+    async with env.pool.connection() as conn:
+        await loop._refresh_leads(ctx, conn)
+        env.conn.execute("update leads set status = 'won'")  # the old rule turned a frozen lead won
+        env.conn.execute("insert into incidents (lead_id, kind) values ('L1', 'sandbox_4xx')")
+        await loop._refresh_leads(ctx, conn)
+    assert rows(env.conn, "select status from leads") == [("won",)]
+
+
 @pytest.mark.parametrize("status", ["pending", "confirmed"])
 async def test_a_won_lead_with_a_local_order_row_stays_won(env, status):
     port = StubPort([booked(has_order=False)])

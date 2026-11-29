@@ -334,7 +334,9 @@ async def _refresh_leads(ctx: Ctx, conn) -> None:
         " and not exists (select 1 from orders o where o.lead_id = l.lead_id)"
         # a no or opt-out heard while it sat as won keeps it closed: apply_intent leaves a won status untouched
         " and not exists (select 1 from events e where e.lead_id = l.lead_id"
-        " and e.payload->'signal'->>'intent' in ('no', 'opt_out'))")
+        " and e.payload->'signal'->>'intent' in ('no', 'opt_out'))"
+        # nor any incident: a freeze (403/422) left one, and the old rule may have turned that frozen lead won
+        " and not exists (select 1 from incidents i where i.lead_id = l.lead_id)")
 
 
 async def _belief(conn, lead_id: str) -> Belief:
