@@ -905,3 +905,48 @@ def test_job_order_orders_then_first_touches_then_the_rest():
     states = {"A": st(2), "B": st(0), "C": st(1), "D": st(0)}
     jobs = [("A", False, 1), ("B", False, 2), ("C", True, 3), ("D", False, 4)]
     assert [j[0] for j in loop._job_order(jobs, states)] == ["C", "B", "D", "A"]
+
+
+async def test_a_yes_to_a_sold_out_tier_gets_one_offer_of_another_tier(env):
+    # sc_06: the order fails as TIER_SOLD_OUT; the lead's yes is answered with one offer of an open tier, once
+    from agent.sandbox.errors import error_for
+    port = StubPort([Lead(lead_id="L1", region="US", channels=["email"], persona={"interested_tier": "pass_community"})])
+    ctx = await boot(env, port, Router(Signal=sure_signal))
+    ctx.policies = {**ctx.policies, "ticket_types": [
+        {"ticket_type": "pass_community", "list_price": 169, "currency": "USD", "requires_approval": False},
+        {"ticket_type": "pass_founder", "list_price": 289, "currency": "USD", "requires_approval": False}]}
+    await loop.tick(ctx)
+    [(qid, tier)] = rows(env.conn, "select quote_id, ticket_type from quotes where lead_id = 'L1'")
+    assert tier == "pass_community"
+    sold = error_for(409, '{"error": {"code": "TIER_SOLD_OUT", "message": "Not enough seats left on pass_community.",'
+                          ' "details": {"tier_id": "pass_community", "available": 0}, "retryable": false}}')
+    confirms = []
+
+    async def confirm_order(lead_id, quote_id, idem_key, approval_id=None):
+        confirms.append(quote_id)
+        if len(confirms) == 1:
+            raise sold
+        return {"order_id": "O1", "status": "confirmed"}
+
+    port.confirm_order = confirm_order
+
+    def approval(eid, quote_id):
+        return [Event(event_id=eid, lead_id="L1", type="approval", channel=None, text=None, sim_day=0,
+                      payload={"raw": {"event_type": "customer.approval_recorded",
+                                       "payload": {"quote_id": quote_id, "approval_id": f"appr_{eid}"}}})]
+
+    port.batches = [approval("evt_a1", qid)]
+    port.writes.clear()
+    await loop.tick(ctx)  # the order fails as sold out
+    assert confirms == [qid] and rows(env.conn, "select count(*) from orders") == [(0,)]
+    await loop.tick(ctx)  # the alternative goes out the same day, despite the buy question already asked
+    sends = port.sent_to("L1")
+    assert len(sends) == 1 and "kontenjanı doldu" in sends[0][3] and "{{price}}" not in sends[0][3]
+    [(alt_q, alt_tier)] = rows(env.conn, "select quote_id, ticket_type from quotes where lead_id = 'L1'"
+                                         " order by created_at desc limit 1")
+    assert alt_tier == "pass_founder"
+    await loop.tick(ctx)
+    assert len(port.sent_to("L1")) == 1  # only once
+    port.batches = [approval("evt_a2", alt_q)]
+    await loop.tick(ctx)  # a yes to the alternative becomes the one order
+    assert confirms == [qid, alt_q] and rows(env.conn, "select count(*) from orders where lead_id = 'L1'") == [(1,)]

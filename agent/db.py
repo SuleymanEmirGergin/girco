@@ -12,7 +12,7 @@ from agent.safety import gatelog
 from agent.memory import budget_from
 from agent.safety.gate import (
     _BUY_NO_RE, _HARD_REFUSAL_RE, _NEGATIVE_RE, _REOFFER_NOT_NOW_RE, CLOSED_STATES, ONCE_GOALS, POST_SALE_GOALS,
-    REOFFER_GOAL, GateContext, _norm, over_budget, stop_scope,
+    REOFFER_GOAL, SOLD_OUT_GOAL, GateContext, _norm, over_budget, stop_scope,
 )
 from agent.twin.beliefs import Belief, entropy, from_json, prior_for, to_json
 from agent.twin.policy import Decision, LeadState
@@ -149,6 +149,7 @@ async def gate_context(conn, lead_id: str, sim_day: int, kill: bool) -> GateCont
                        reply_to=(await reply_targets(conn, [lead_id])).get(lead_id), used_goals=used,
                        budget_usd=(await memory.lead_memory(conn, lead_id))["budget_usd"],
                        reoffer_ok=lead[4] and await reoffer_ok(conn, lead_id),
+                       sold_out_ok=lead_id in await sold_out_leads(conn, lead_id),
                        budget_cap=await budget_cap(conn, lead_id))
 
 
@@ -257,6 +258,26 @@ def _stop_channel(event: Event) -> str | None:
         scope = raw.get("scope") if raw.get("scope") is not None else body.get("scope")  # as the client's _event reads
         return event.channel if scope == "channel" and event.channel else None
     return stop_scope(event.text, event.channel)
+
+
+async def sold_out_leads(conn, lead_id: str | None = None) -> set[str]:
+    """Open leads without an order whose latest order attempt failed as TIER_SOLD_OUT and that have not had their
+    one SOLD_OUT_GOAL offer yet (lead_id: only that lead)."""
+    return {r[0] for r in await (await conn.execute(
+        "select l.lead_id from leads l where l.status in ('offered', 'maybe', 'engaged') and l.owner = 'agent'"
+        " and (%s::text is null or l.lead_id = %s)"
+        " and not exists (select 1 from orders o where o.lead_id = l.lead_id)"
+        " and (select d.deny_reason like '%%TIER_SOLD_OUT%%' from decisions d where d.lead_id = l.lead_id"
+        "      and d.action_type = 'confirm_order' and d.status is not null order by d.id desc limit 1)"
+        " and not exists (select 1 from decisions d where d.lead_id = l.lead_id and d.goal = %s"
+        "                 and d.status is not null)", (lead_id, lead_id, SOLD_OUT_GOAL))).fetchall()}
+
+
+async def sold_out_tiers(conn) -> set[str]:
+    """Tiers the server refused as sold out on an order attempt (they stay sold out: a hold lasts 15 minutes)."""
+    return {r[0] for r in await (await conn.execute(
+        "select distinct substring(deny_reason from '\"tier_id\":\\s*\"([a-z_]+)\"') from decisions"
+        " where deny_reason like '%%TIER_SOLD_OUT%%'")).fetchall() if r[0]}
 
 
 async def reoffer_ok(conn, lead_id: str) -> bool:

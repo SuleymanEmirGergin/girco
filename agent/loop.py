@@ -36,7 +36,7 @@ from agent.memory import budget_from
 from agent.panel import answer_panel, why_rows
 from agent.safety import gatelog
 from agent.safety.gate import (
-    ONCE_GOALS, POST_SALE_GOALS, PRICE_PLACEHOLDER, REOFFER_GOAL, ApprovedAction, Denial, asks_price,
+    ONCE_GOALS, POST_SALE_GOALS, PRICE_PLACEHOLDER, REOFFER_GOAL, SOLD_OUT_GOAL, ApprovedAction, Denial, asks_price,
     budget_answer_over_cap, budget_answer_target, check, check_text, fast_reply_target, fill_price, has_question,
     has_urgency, idem_key, nudge_target, over_budget, ungrounded_travel, winback_target,
 )
@@ -92,10 +92,13 @@ def _list_price_mean(policies: dict) -> float:
     return sum(prices) / len(prices) if prices else 1.0
 
 
-def _ticket_type(policies: dict, interested: str | None = None) -> str:
-    """The lead's own interested tier when it needs no organizer approval, else the first listed one."""
+def _ticket_type(policies: dict, interested: str | None = None, sold_out: set[str] = frozenset()) -> str:
+    """The lead's own interested tier when it needs no organizer approval, else the first listed one; a tier the
+    server called sold out is skipped while a no-approval tier is left."""
     # shortcut: the default is the first listed type (the adapter puts no-approval, cheapest first)
     types = policies.get("ticket_types") or [{"ticket_type": "general"}]
+    open_ = [t for t in types if t["ticket_type"] not in sold_out and not t.get("requires_approval")]
+    types = open_ or types
     own = [t for t in types if t["ticket_type"] == interested and not t.get("requires_approval")]
     return (own or types)[0]["ticket_type"]
 
@@ -158,9 +161,10 @@ async def _default_tier(ctx: "Ctx", conn, lead_id: str) -> str:
     row = await (await conn.execute("select persona->>'interested_tier' from leads where lead_id = %s",
                                     (lead_id,))).fetchone()
     want = row[0] if row else None
-    if want and await _eligible(conn, lead_id, want):
+    sold = await db.sold_out_tiers(conn)
+    if want and want not in sold and await _eligible(conn, lead_id, want):
         return want  # the organizer approved this approval-required tier for this lead
-    return _ticket_type(ctx.policies, want)
+    return _ticket_type(ctx.policies, want, sold)
 
 
 def _list_price(policies: dict, tier: str) -> Decimal | None:
@@ -741,7 +745,8 @@ async def _message(ctx: Ctx, conn, lead_id: str, d: Decision, may_quote: bool = 
     if a is None:
         return "denied"
     lead_ctx, lang = await _lead_ctx(ctx, conn, lead_id), await _lang(ctx, conn, lead_id)
-    text = await _text(ctx, lead_ctx, d.goal, d.action_type, d.channel, lang)
+    text = (fallback_message(d.goal, d.channel, pick_lang(lead_ctx, lang)) if d.goal == SOLD_OUT_GOAL  # fixed text
+            else await _text(ctx, lead_ctx, d.goal, d.action_type, d.channel, lang))
     # the gate saw no text here: a written {{price}} above the cap falls back to the price-free template
     if cap is not None and not offer and PRICE_PLACEHOLDER in text and a.quote and Decimal(str(a.quote.price)) > cap:
         text = _fb(d.goal, d.action_type, d.channel, pick_lang(lead_ctx, lang))
@@ -1168,6 +1173,7 @@ async def _act(ctx: Ctx, conn, yes_leads: set[str], blocked: set[str], st: TickS
                if s.FAST_REPLY or s.TRUST_NUDGE or s.BUDGET_WINBACK or s.BUDGET_ALL else {})
     used = (await db.once_used(conn)
             if s.TRUST_NUDGE or s.BUDGET_WINBACK or s.BUDGET_ALL or s.CHANNEL_OPTOUT else {})
+    sold_out = await db.sold_out_leads(conn)
     jobs = []
     allowed = _canary(ctx, states)
     for lead_id, (b, ls) in states.items():
@@ -1186,6 +1192,12 @@ async def _act(ctx: Ctx, conn, yes_leads: set[str], blocked: set[str], st: TickS
             continue
         if lead_id in yes_leads and ls.has_quote:
             jobs.append((lead_id, True, _on_lead(ctx, sem, lead_id, _confirm)))
+            continue
+        if lead_id in sold_out and (chan := _best_channel(b, ls.consents, TEXT_CHANNELS)):
+            # sc_06: the lead's yes failed because its tier sold out: one offer of another tier, in writing
+            d = Decision(action_type="offer", channel=chan, goal=SOLD_OUT_GOAL, values={},
+                         predicted=ctx.model.predict(b, "offer", chan, ctx.offer, ls.touches))
+            jobs.append((lead_id, False, _on_lead(ctx, sem, lead_id, _message, d, True)))
             continue
         try:
             d = choose(b, ls, ctx.cfg, ctx.model, ctx.offer)  # single-step policy for the live run

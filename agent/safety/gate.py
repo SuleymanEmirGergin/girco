@@ -153,7 +153,9 @@ def fast_reply_target(r: dict | None, budget: bool = False) -> bool:
 # design 2026-11-29 daha-cok-satis: lifetime once-per-lead follow_up goals (TRUST_NUDGE, BUDGET_WINBACK, BUDGET_ALL)
 # reoffer_switch (CHANNEL_OPTOUT): the one extra offer after the first one's channel was closed by a channel-only stop
 REOFFER_GOAL = "reoffer_switch"
-ONCE_GOALS = ("trust_nudge", "budget_winback", "budget_answer", REOFFER_GOAL)
+# sold_out_alt: the one offer of another tier after the lead's yes failed because its tier sold out (sc_06)
+SOLD_OUT_GOAL = "sold_out_alt"
+ONCE_GOALS = ("trust_nudge", "budget_winback", "budget_answer", REOFFER_GOAL, SOLD_OUT_GOAL)
 # design 2026-11-29 satis-sonrasi: goal -> the only action type it may use; each at most once per won lead
 POST_SALE_GOALS = {"post_sale_confirm": "follow_up", "post_sale_call": "call", "post_sale_follow_up": "follow_up"}
 
@@ -320,6 +322,7 @@ class GateContext(BaseModel):
     used_goals: list[str] = []  # the lead's ONCE_GOALS decisions with a status (the one being gated has none yet)
     budget_usd: float | None = None  # the lead's stated USD budget (memory.lead_memory)
     reoffer_ok: bool = False  # db.reoffer_ok: the facts that allow the one REOFFER_GOAL offer
+    sold_out_ok: bool = False  # db.sold_out_leads: the lead's latest order attempt failed as TIER_SOLD_OUT
     budget_cap: float | None = None  # BUDGET_ALL: highest price the lead may be told (db.budget_cap)
 
 
@@ -462,6 +465,9 @@ def _violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> tuple[str,
     if a.channel is not None and ctx.consents.get(a.channel) != "ok":
         return "CONSENT", f"consent on {a.channel} is {ctx.consents.get(a.channel, 'missing')}"
     continuation = a.action_type == "call" and ctx.active_call_id is not None
+    # the lead said yes and its tier sold out: one offer of another tier answers that yes (no gap, a second ask)
+    sold = (a.action_type == "offer" and a.goal == SOLD_OUT_GOAL and a.source == "agent" and ctx.sold_out_ok
+            and SOLD_OUT_GOAL not in ctx.used_goals)
     if a.action_type not in NOT_A_TOUCH and not continuation and not post_ok:
         # the only TOUCH_CAP relaxation: one budget_answer, exactly one touch over, to an unanswered budget message
         over_ok = (answer and cfg.BUDGET_ALL and a.source == "agent" and ctx.touches < cfg.MAX_TOUCHES + 1
@@ -488,7 +494,7 @@ def _violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> tuple[str,
                      and budget_answer_target(ctx.reply_to))
         gap = ctx.last_touch_day is not None and ctx.sim_day - ctx.last_touch_day < cfg.MIN_GAP_DAYS
         # a trust nudge answers the lead's own message, so it may go the same day; a win-back obeys the gap
-        if gap and not (handoff or fast_ok or nudge_ok):
+        if gap and not (handoff or fast_ok or nudge_ok or sold):
             return "MIN_GAP", f"last touch day {ctx.last_touch_day}, today {ctx.sim_day}"
         if fast and not fast_ok:
             return "FAST_REPLY", "no unanswered question on this channel"
@@ -532,7 +538,7 @@ def _violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> tuple[str,
     # the one exception: a single re-offer once the first offer's channel was closed by a channel-only stop
     reoffer = (a.action_type == "offer" and a.goal == REOFFER_GOAL and cfg.CHANNEL_OPTOUT and a.source == "agent"
                and ctx.reoffer_ok and REOFFER_GOAL not in ctx.used_goals)
-    if a.action_type == "offer" and ctx.close_asked and not reoffer:
+    if a.action_type == "offer" and ctx.close_asked and not (reoffer or sold):
         return "BUY_ASK_ONCE", "buy question already asked"
     # design skor-kaldiraclari 3: the agent never names a price above the lead's budget or a price it called too high
     if (cfg.BUDGET_ALL and a.source == "agent" and a.action_type != "confirm_order" and ctx.budget_cap is not None
