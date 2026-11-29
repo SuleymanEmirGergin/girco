@@ -152,9 +152,12 @@ def fast_reply_target(r: dict | None, budget: bool = False) -> bool:
 ONCE_GOALS = ("trust_nudge", "budget_winback", "budget_answer")
 
 # design skor-kaldiraclari 3: the lead says the price heard is above its budget (with or without an amount)
+# negated or asked ("pahalı değil", "pahalı mı", "bütçemi aşmıyor", "not too expensive") is not an objection
+_NOT_ASKED = r"\b(?!\s+(?:degil|mi|mu)\b)"
 _OVER_BUDGET_RE = re.compile(
-    r"\bbutce\w*\s+(?:\w+\s+){0,2}?(?:uzerinde|ustunde|disinda|as\w+|yetm\w+)\b|\bpahali\w*|\bfazla\s+geldi\b"
-    r"|\b(?:over|above|beyond|out\s+of|outside)\s+(?:my\s+|our\s+)?budget\b|\btoo\s+expensive\b"
+    rf"\bbutce\w*\s+(?:\w+\s+){{0,2}}?(?:(?:uzerinde|ustunde|disinda){_NOT_ASKED}|as(?:iyor|ti|ar|acak)\w*"
+    rf"|yetm(?:iyor|ez|edi)\w*)\b|\bpahali\w*{_NOT_ASKED}|\bfazla\s+geldi\b"
+    r"|(?<!not )\b(?:over|above|beyond|out\s+of|outside)\s+(?:my\s+|our\s+)?budget\b|(?<!not )\btoo\s+expensive\b"
     r"|\bcan(?:'|no)?t\s+afford\b")
 
 
@@ -216,12 +219,19 @@ def budget_answer_over_cap(r: dict | None) -> bool:
     return bool(r) and not r["answered"] and (budget_from(r["text"] or "") is not None or over_budget(r["text"]))
 
 
+# a soft "not now" whatever its intent label: the lead asked for time, so no budget_answer (no bare "pass": tier names)
+_NOT_NOW_RE = _word_re(["şimdilik", "şu an", "henüz", "düşünmüyorum", "karar vermeyeceğim", "almayacağım",
+                        "almayacağız", "vazgeç*", "for now", "not now", "not yet", "skip"])
+
+
 def budget_answer_target(r: dict | None) -> bool:
     """The lead's last written message leaves the door open: no refusal/yes/opt-out intent, no hard-refusal,
-    negative or opt-out word (BUDGET_ALL). Not tied to 'answered': the trigger is the over-budget quote. Pure."""
+    negative, not-now or opt-out word (BUDGET_ALL). Not tied to 'answered': the trigger is the over-budget quote.
+    Pure."""
     t = _norm(r["text"] or "") if r else ""
     return (bool(r) and r["channel"] in FAST_REPLY_CHANNELS and r["intent"] in ("maybe", "other", "question")
-            and not _HARD_REFUSAL_RE.search(t) and not _NEGATIVE_RE.search(t) and not _OPT_OUT_RE.search(t))
+            and not _HARD_REFUSAL_RE.search(t) and not _NEGATIVE_RE.search(t) and not _OPT_OUT_RE.search(t)
+            and not _NOT_NOW_RE.search(t))
 
 
 class FrozenQuote(Quote):

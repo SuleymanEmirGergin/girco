@@ -810,7 +810,12 @@ ANSWER_TEXT = fallback_message("budget_answer", "whatsapp", "tr").replace("{tier
     ("bu fiyat bütçemin üzerinde", True), ("Bu fiyat bütçemin üzerinde.", True), ("bütçemi aşıyor", True),
     ("çok pahalı", True), ("too expensive", True), ("Hi, that's over my budget", True), ("out of my budget", True),
     ("Hi, that's above my budget; I'm looking to spend around $180.", True),
+    ("bütçemi aştı", True), ("bütçem yetmiyor", True),
     ("bütçem yaklaşık $100", False), ("teşekkürler", False), ("biraz düşüneyim", False), (None, False),
+    ("pahalı değil", False), ("Investor pahalı mı, neler dahil", False), ("bütçemi aşmıyor", False),
+    ("fiyat bütçemin üzerinde değil", False), ("bütçem asla sorun değil", False), ("bütçem aslında 500", False),
+    ("bütçem yetmeli", False), ("it's not too expensive", False), ("not over budget", False),
+    ("Fiyat pahalı değil, ekibime soracağım", False), ("pahalısı değil", False),
 ])
 def test_over_budget(text, expected):
     assert over_budget(text) is expected
@@ -892,3 +897,18 @@ def test_the_touch_over_the_cap_is_that_narrow():
     assert rule(check(once("budget_answer", ANSWER_TEXT), answer_ctx(**over), cfg)) == "TOUCH_CAP"  # flag off
     assert rule(check(once("budget_answer", ANSWER_TEXT), answer_ctx(**over, used_goals=["budget_answer"]),
                       ALL_CFG)) == "NUDGE"
+
+
+NOT_NOW = ["şimdilik almayı düşünmüyorum", "Şu an için karar vermeyeceğim", "çok pahalı, almayacağım",
+           "pahalı, vazgeçiyorum", "Too expensive for me, I'll skip it"]
+
+
+@pytest.mark.parametrize("text, touches", [(t, n) for t in NOT_NOW for n in (3, 5)]
+                         + [("Fiyat pahalı değil, ekibime soracağım", 5)])  # not an objection: no 6th touch
+def test_a_not_now_or_a_non_objection_gets_no_budget_answer(text, touches):
+    c = answer_ctx(touches=touches, reply_to=reply_to(intent="maybe", text=text, answered=False))
+    r = check(once("budget_answer", ANSWER_TEXT), c, ALL_CFG)
+    assert isinstance(r, Denial) and r.rule in ("NUDGE", "TOUCH_CAP")
+    assert isinstance(check(once("budget_answer", ANSWER_TEXT),
+                            answer_ctx(touches=touches, reply_to=reply_to(intent="maybe", text=LEAD_007, answered=False)),
+                            ALL_CFG), ApprovedAction)  # the lead_007 "$180" line still gets its one answer

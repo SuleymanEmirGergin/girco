@@ -94,11 +94,10 @@ _T = {
                        "is no need to answer and we will not write about this again."),
     "budget_answer": ("Merhaba, bütçenizle ilgili yazdığınızı dikkate aldık. Size daha önce göstermediğimiz, daha "
                       "uygun bir seçeneğimiz var: {tier}, güncel fiyatı {{price}}. İsterseniz 'evet' yazmanız "
-                      "yeterli. Karar sizin; yanıt vermenize gerek yok, bu konuda tekrar yazmayacağız.",
+                      "yeterli. Karar sizin; yanıt vermenize gerek yok.",
                       "Hi, we have taken on board what you wrote about your budget. There is a more affordable "
                       "option we had not shown you: {tier}, currently {{price}}. If you would like to go ahead, "
-                      "replying 'yes' is enough. The decision is yours; there is no need to answer and we will not "
-                      "write about this again."),
+                      "replying 'yes' is enough. The decision is yours; there is no need to reply."),
 }
 _Q = {
     "motivation": ("Etkinlikten en çok ne bekliyorsunuz?", "What do you hope to get out of the event?"),

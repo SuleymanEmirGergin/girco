@@ -24,6 +24,8 @@ def test_nudge_templates(goal, lang, ch):
         assert p.count("{{price}}") == 1
         assert p.count("{tier}") == (1 if goal in ("budget_winback", "budget_answer") else 0)
     assert check_text(t.replace("{tier}", "Community Pass")) is None
+    if goal == "budget_answer":  # no promise about future messages, only that no reply is needed
+        assert "tekrar yazmayaca" not in t and "not write" not in t
     en = parts[-1] if lang in ("en", "mixed") else ""
     assert "buy" not in en.lower() and "purchase" not in en.lower()
 

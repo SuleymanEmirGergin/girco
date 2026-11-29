@@ -131,6 +131,13 @@ async def _answer_due(ctx: "Ctx", conn, lead_id: str) -> Decimal | None:
     return cap if (await _budget_fit(ctx, conn, lead_id, cap))[1] else None
 
 
+async def _above_cap(ctx: "Ctx", conn, lead_id: str) -> bool:
+    """BUDGET_ALL: the valid latest quote is priced above the cap (never to be said again)."""
+    cap = await _cap(ctx, conn, lead_id)
+    q = await db.latest_quote(conn, lead_id) if cap is not None and await _valid_quote(ctx, conn, lead_id) else None
+    return q is not None and Decimal(str(q[0].price)) > cap
+
+
 async def _price_ok(ctx: "Ctx", conn, lead_id: str, cap: Decimal) -> bool:
     """BUDGET_ALL call turn: the valid latest quote, else the list price of the tier a new quote would ask, fits cap."""
     if await _valid_quote(ctx, conn, lead_id):
@@ -1196,7 +1203,8 @@ async def _act(ctx: Ctx, conn, yes_leads: set[str], blocked: set[str], st: TickS
         if (d.action_type == "wait" and ctx.settings.FAST_REPLY and fast_reply_target(r, ctx.settings.BUDGET_TIER)
                 and ls.consents.get(r["channel"]) == "ok"
                 and ls.touches < ctx.settings.MAX_TOUCHES - (0 if ls.close_asked else 1)):  # one kept for the offer
-            if lead_id in waiting and ctx.settings.BUDGET_TIER and budget_from(r["text"] or "") is not None:
+            if lead_id in waiting and ((ctx.settings.BUDGET_TIER and budget_from(r["text"] or "") is not None)
+                                       or await _above_cap(ctx, conn, lead_id)):
                 continue  # a budget waits for the eligibility answer, which may add a tier that fits
             d = Decision(action_type="follow_up", channel=r["channel"], goal="fast_reply", values={}, predicted={})
         elif (d.action_type == "wait" and s.TRUST_NUDGE and ls.close_asked and ls.status in ("offered", "maybe")

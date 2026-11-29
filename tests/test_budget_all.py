@@ -149,6 +149,18 @@ async def test_flag_off_the_objection_requotes_the_same_price(env):
     assert sum("549.00" in s[3] for s in port.sent_to("L1")) == 3
 
 
+async def test_an_objection_while_awaiting_eligibility_waits(env):
+    """No cheaper quote may be taken yet and the quote above the cap is never said: no decision, no write, no send."""
+    ctx, port = await offered(env, "pass_founder", events=(), prices={"pass_founder": "549.00"})
+    env.conn.execute("insert into kv (key, value) values ('eligibility_asked', '{\"L1\": 0}')"
+                     " on conflict (key) do update set value = excluded.value")
+    before = rows(env.conn, "select count(*) from decisions where goal = 'fast_reply'")
+    await say(ctx, port, OBJECTION, eid="o")
+    await loop.tick(ctx)
+    assert len(port.sent_to("L1")) == 1 and port.quotes() == ["pass_founder"]
+    assert rows(env.conn, "select count(*) from decisions where goal = 'fast_reply'") == before
+
+
 async def at_the_cap(env, text):
     ctx, port = await lead_007(env)
     env.conn.execute("update leads set touches = %s where lead_id = 'L1'", (ctx.settings.MAX_TOUCHES,))
