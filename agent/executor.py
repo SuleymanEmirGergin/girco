@@ -35,7 +35,7 @@ from agent.contracts import (
 )
 from agent.safety import gatelog
 from agent.safety.gate import (  # noqa: F401 (idem_key re-export)
-    CLOSED_STATES, PRICE_PLACEHOLDER, ApprovedAction, check_text, idem_key, price_text,
+    CLOSED_STATES, POST_SALE_GOALS, PRICE_PLACEHOLDER, ApprovedAction, check_text, idem_key, price_text,
 )
 from agent.safety.gatelog import canonical_json
 
@@ -159,7 +159,8 @@ async def _stale_reason(conn, lead_id: str, action_type: str, source: str, req: 
         return "lead not found"
     # the win-back exception holds only while the refusal it answers is the lead's last word: any inbound since the
     # decision (a fresh no after a 503 retry or a restart) makes it stale
-    if lead[0] in CLOSED_STATES and not (lead[0] == "refused" and action_type == "follow_up"
+    post = lead[0] == "won" and goal in POST_SALE_GOALS  # design satis-sonrasi: the gate's post-sale touches
+    if lead[0] in CLOSED_STATES and not (post or lead[0] == "refused" and action_type == "follow_up"
                                          and goal == "budget_winback" and decision_id is not None
                                          and not await (await conn.execute(
                                              "select 1 from messages m, decisions d where d.id = %s"

@@ -92,6 +92,23 @@ _T = {
                        "There is an option within the budget you mentioned that we had not shown you: {tier}, "
                        "currently {{price}}. If you would like to go ahead, replying 'yes' is enough. If not, there "
                        "is no need to answer and we will not write about this again."),
+    # design satis-sonrasi: fixed service texts for a won lead, no price, no buy question, no travel word
+    "post_sale_confirm": ("Merhaba, bilet siparişiniz onaylandı, teşekkür ederiz. Bundan sonra size satış amaçlı "
+                          "yazmayacağız. Etkinliğe hazırlanırken aklınıza takılan konuları buradan yazabilirsiniz, "
+                          "memnuniyetle yanıtlarız.",
+                          "Hi, your ticket order is confirmed, thank you. We will not write to you about sales from "
+                          "this point. While you get ready for the event, feel free to write here with anything on "
+                          "your mind and we will gladly answer."),
+    "post_sale_call": ("Merhaba, bilet siparişiniz onaylandı, aramıza hoş geldiniz. Bu bir satış araması değil. "
+                       "Etkinlik öncesinde sorularınızı yazılı olarak iletebilirsiniz, memnuniyetle yanıtlarız. "
+                       "Sizinle Türkçe mi İngilizce mi iletişim kuralım?",
+                       "Hi, your ticket order is confirmed, welcome. This is not a sales call. Before the event you "
+                       "can send us your questions in writing and we will gladly answer. Would you like us to keep in "
+                       "touch in Turkish or in English?"),
+    "post_sale_follow_up": ("Merhaba, az önce telefonda konuştuk, teşekkür ederiz. Bilet siparişiniz onaylı. "
+                            "Etkinlik öncesinde aklınıza takılan konuları buradan yazabilirsiniz.",
+                            "Hi, we just spoke by phone, thank you. Your ticket order is confirmed. Feel free to "
+                            "write here with anything on your mind before the event."),
 }
 _Q = {
     "motivation": ("Etkinlikten en çok ne bekliyorsunuz?", "What do you hope to get out of the event?"),
@@ -108,7 +125,8 @@ def _kind(goal: str) -> str:
     if goal in ATTRS:
         return "ask"
     if goal in ("human", "confirm", "call_handoff", "fast_reply", "fast_reply:price", "fast_reply:budget",
-                "fast_reply:budget_none", "trust_nudge", "budget_winback"):
+                "fast_reply:budget_none", "trust_nudge", "budget_winback", "post_sale_confirm", "post_sale_call",
+                "post_sale_follow_up"):
         return goal
     if goal == "offer" or goal in ATTRS["motivation"]:  # offer angle
         return "offer"

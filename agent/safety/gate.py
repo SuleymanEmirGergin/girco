@@ -1,7 +1,7 @@
 """Deterministic safety gate: the only place that can build an ApprovedAction. The LLM cannot pass it.
 
 Rules run in a fixed order and the first violation wins: KILL, LEAD_STATE, CONSENT, TOUCH_CAP, MIN_GAP,
-FAST_REPLY, NUDGE, BUY_ASK_ONCE, ORDER, TEXT. When in doubt it blocks.
+FAST_REPLY, NUDGE, POST_SALE, BUY_ASK_ONCE, ORDER, TEXT. When in doubt it blocks.
 
 GateContext fields the loop must fill for orders and calls:
   last_inbound["received_at"]  when the yes was recorded (events.created_at, or the call reply's messages.created_at)
@@ -16,6 +16,9 @@ ONCE_GOALS follow_ups (NUDGE), each at most once per lead (used_goals): with TRU
 positive message (nudge_target) on its channel and skips MIN_GAP; with BUDGET_WINBACK a budget_winback to a refused lead
 after a soft refusal (winback_target) is the only action LEAD_STATE lets through, obeys MIN_GAP, and its quote must be
 within budget_usd. Both need {{price}} with a valid quote and carry no question or urgency word.
+
+With POST_SALE a won lead gets the POST_SALE_GOALS touches, each once (used_goals), exempt from TOUCH_CAP and MIN_GAP;
+nothing else passes LEAD_STATE for it.
 """
 import copy
 import hashlib
@@ -146,6 +149,8 @@ def fast_reply_target(r: dict | None, budget: bool = False) -> bool:
 
 # design 2026-11-29 daha-cok-satis: lifetime once-per-lead follow_up goals (TRUST_NUDGE, BUDGET_WINBACK)
 ONCE_GOALS = ("trust_nudge", "budget_winback")
+# design 2026-11-29 satis-sonrasi: goal -> the only action type it may use; each at most once per won lead
+POST_SALE_GOALS = {"post_sale_confirm": "follow_up", "post_sale_call": "call", "post_sale_follow_up": "follow_up"}
 
 # no "honest*"/"dürüst*": "honestly, this is spam" is not praise
 _POSITIVE_RE = _word_re(["güven ver*", "içim rahat*", "rahatla*", "teşekkür*", "sağ ol*", "memnun*",
@@ -393,8 +398,13 @@ def _violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> tuple[str,
         return "KILL", "kill file present"
     nudge = a.action_type == "follow_up" and a.goal == "trust_nudge"
     winback = a.action_type == "follow_up" and a.goal == "budget_winback"
-    # the one exception: a single budget win-back to a refused lead
-    if ctx.lead_status in CLOSED_STATES and not (
+    post = a.goal in POST_SALE_GOALS
+    post_ok = (post and cfg.POST_SALE and a.source == "agent" and ctx.lead_status == "won"
+               and a.action_type == POST_SALE_GOALS[a.goal])
+    if post and not post_ok:
+        return "LEAD_STATE", "post-sale goal: flag off, lead not won, or wrong action type"
+    # the exceptions: a single budget win-back to a refused lead, and the post-sale touches to a won lead
+    if ctx.lead_status in CLOSED_STATES and not post_ok and not (
             winback and cfg.BUDGET_WINBACK and a.source == "agent" and ctx.lead_status == "refused"):
         return "LEAD_STATE", f"lead is {ctx.lead_status}"
     if a.source == "agent" and ctx.owner == "human":
@@ -406,7 +416,7 @@ def _violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> tuple[str,
     if a.channel is not None and ctx.consents.get(a.channel) != "ok":
         return "CONSENT", f"consent on {a.channel} is {ctx.consents.get(a.channel, 'missing')}"
     continuation = a.action_type == "call" and ctx.active_call_id is not None
-    if a.action_type not in NOT_A_TOUCH and not continuation:
+    if a.action_type not in NOT_A_TOUCH and not continuation and not post_ok:
         if ctx.touches >= cfg.MAX_TOUCHES:
             return "TOUCH_CAP", f"{ctx.touches} touches >= {cfg.MAX_TOUCHES}"
         # the only relaxations, both of MIN_GAP: a single follow_up right after a same-day call (the next one hits
@@ -456,6 +466,15 @@ def _violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> tuple[str,
                 return "TEXT", "a nudge needs the price placeholder and a valid quote"
             if winback and (ctx.budget_usd is None or Decimal(str(q.price)) > Decimal(str(ctx.budget_usd))):
                 return "NUDGE", "quote price above the stated budget"
+    if post_ok:
+        if a.goal in ctx.used_goals:
+            return "POST_SALE", "already sent to this lead"
+        if a.goal == "post_sale_follow_up" and ctx.last_touch_type != "call":
+            return "POST_SALE", "the follow-up goes only right after the call"
+        if a.text is None or PRICE_PLACEHOLDER in a.text:
+            return "TEXT", "a post-sale touch is a fixed text without a price"
+        if a.action_type == "follow_up" and has_question(a.text):
+            return "BUY_ASK_ONCE", "a written post-sale message carries no question"
     if a.action_type == "offer" and ctx.close_asked:
         return "BUY_ASK_ONCE", "buy question already asked"
     if a.action_type == "confirm_order" and (why := _order_violation(a, ctx, cfg)):
