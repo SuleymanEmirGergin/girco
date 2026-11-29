@@ -9,6 +9,7 @@ leave the decision pending in the outbox, re-sent with the stored body after the
 """
 import asyncio
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 
 import numpy as np
@@ -29,6 +30,7 @@ from agent.llm.lint import lint_text
 from agent.llm.provider import LLM
 from agent.llm.templates import fallback_message
 from agent.llm.write import _fb, pick_lang, thread_lang, write_message
+from agent.memory import budget_from
 from agent.panel import answer_panel, why_rows
 from agent.safety import gatelog
 from agent.safety.gate import (
@@ -50,6 +52,8 @@ OUTCOME = {"yes": "yes", "maybe": "maybe", "no": "no", "opt_out": "opt_out", "qu
 FIRST = {"opt_out": 0, "no": 1}  # safety-relevant intents are applied before anything else in the batch
 TEXT_CHANNELS = ("whatsapp", "email")
 FAILED = object()  # _step's result when the step raised
+SOLD_OUT = object()  # _new_quote(tier=...): the server refused that tier as sold out / not eligible, nothing recorded
+NO_FIT = object()  # _budget_quote: no tier fits the budget (by list price, or every quote sold out / above it)
 
 
 @dataclass
@@ -94,12 +98,42 @@ def _ticket_type(policies: dict, interested: str | None = None) -> str:
 
 
 async def _tier(ctx: "Ctx", conn, lead_id: str) -> str:
+    tier = await _default_tier(ctx, conn, lead_id)
+    if not (ctx.settings.BUDGET_TIER and ctx.settings.FAST_REPLY):
+        return tier
+    # design butce-katman 4: a lead whose latest stated budget is below the default tier's list price is offered
+    # the tier its budget reply quoted, else the dearest tier whose list price fits (never probed here)
+    b, lp = (await memory.lead_memory(conn, lead_id))["budget_usd"], _list_price(ctx.policies, tier)
+    if b is None or lp is None or Decimal(str(b)) >= lp:
+        return tier
+    q = await db.latest_quote(conn, lead_id)
+    if await _valid_quote(ctx, conn, lead_id) and Decimal(str(q[0].price)) <= Decimal(str(b)):
+        return q[0].ticket_type
+    fit = (await _budget_fit(ctx, conn, lead_id, Decimal(str(b))))[1]
+    return fit[0]["ticket_type"] if fit else tier
+
+
+async def _default_tier(ctx: "Ctx", conn, lead_id: str) -> str:
     row = await (await conn.execute("select persona->>'interested_tier' from leads where lead_id = %s",
                                     (lead_id,))).fetchone()
     want = row[0] if row else None
     if want and await _eligible(conn, lead_id, want):
         return want  # the organizer approved this approval-required tier for this lead
     return _ticket_type(ctx.policies, want)
+
+
+def _list_price(policies: dict, tier: str) -> Decimal | None:
+    t = next((t for t in policies.get("ticket_types") or [] if t["ticket_type"] == tier), None)
+    return Decimal(str(t["list_price"])) if t and t.get("list_price") is not None else None
+
+
+async def _budget_fit(ctx: "Ctx", conn, lead_id: str, budget: Decimal) -> tuple[list[dict], list[dict]]:
+    """(candidates, fit): the tiers this lead may buy (no approval needed, or approved for it), and those whose list
+    price is within the budget, dearest first. The server's final price never exceeds the list price."""
+    cands = [t for t in ctx.policies.get("ticket_types") or [] if t.get("list_price") is not None
+             and (not t.get("requires_approval") or await _eligible(conn, lead_id, t["ticket_type"]))]
+    fit = [t for t in cands if Decimal(str(t["list_price"])) <= budget]
+    return cands, sorted(fit, key=lambda t: Decimal(str(t["list_price"])), reverse=True)
 
 
 async def _eligible(conn, lead_id: str, tier: str) -> bool:
@@ -469,22 +503,28 @@ async def _crm(ctx: Ctx, conn, a: ApprovedAction, detail: str = "") -> None:
                        " case when %s then now() end)", (a.lead_id, note, synced))
 
 
-async def _new_quote(ctx: Ctx, conn, lead_id: str, decision_id: int):
+async def _new_quote(ctx: Ctx, conn, lead_id: str, decision_id: int, tier: str | None = None, store: bool = True):
     """An offer is gated with its quote: ask the sandbox first and store it as the lead's newest quote.
     None if refused: 403/422 freeze the lead like the executor does. A retryable error (e.g. a 500 after the write
     was applied) is retried with the SAME key, so the sandbox replays the stored quote instead of making a second
-    one; it happens before the gate, outside the outbox, so the backoff is short and in-line. Then dead."""
+    one; it happens before the gate, outside the outbox, so the backoff is short and in-line. Then dead.
+    tier (budget reply): exactly that tier, no fallback; sold out / not eligible is SOLD_OUT, the decision untouched.
+    store=False: the caller stores the quote (_store_quote) if it keeps it."""
     key = idem_key(lead_id, "quote", decision_id)
     try:
         for wait in (*QUOTE_BACKOFF_S, None):
             try:
-                tier = await _tier(ctx, conn, lead_id)
+                want = tier or await _tier(ctx, conn, lead_id)
                 try:
-                    q = await ctx.port.create_quote(lead_id, tier, key)
+                    q = await ctx.port.create_quote(lead_id, want, f"{key}|b:{tier}" if tier else key)
                 except SandboxFatal as e:  # sold out or not eligible: offer the cheapest other no-approval tier
                     alt = [t["ticket_type"] for t in ctx.policies.get("ticket_types", [])
-                           if t["ticket_type"] != tier and not t.get("requires_approval")]
-                    if getattr(e, "code", None) not in ("TIER_SOLD_OUT", "ELIGIBILITY_NOT_MET") or not alt:
+                           if t["ticket_type"] != want and not t.get("requires_approval")]
+                    if getattr(e, "code", None) not in ("TIER_SOLD_OUT", "ELIGIBILITY_NOT_MET"):
+                        raise
+                    if tier:
+                        return SOLD_OUT
+                    if not alt:
                         raise
                     q = await ctx.port.create_quote(lead_id, alt[0], f"{key}|alt")
                 break
@@ -501,11 +541,53 @@ async def _new_quote(ctx: Ctx, conn, lead_id: str, decision_id: int):
                            " where id = %s and status is null", (f"quote failed: {e!r}"[:500], decision_id))
         await db.incident(conn, lead_id, "quote_failed", {"decision_id": decision_id, "error": repr(e)[:1000]})
         return None
+    if store:
+        await _store_quote(conn, q, decision_id)
+    return q
+
+
+async def _store_quote(conn, q, decision_id: int) -> None:
     await conn.execute(
         "insert into quotes (quote_id, lead_id, ticket_type, price, currency, expires_day, raw, decision_id)"
         " values (%s, %s, %s, %s, %s, %s, %s, %s) on conflict (quote_id) do nothing",
         (q.quote_id, q.lead_id, q.ticket_type, q.price, q.currency, q.expires_day, Jsonb(q.raw), decision_id))
-    return q
+
+
+async def _budget_quote(ctx: Ctx, conn, lead_id: str, decision_id: int, budget: Decimal):
+    """Design butce-katman 3: (quote, tier) of the dearest tier the budget fits, stored as the lead's newest quote;
+    NO_FIT when no list price fits (nothing asked) or every quote asked was sold out or above the budget;
+    None when refused (frozen, or the decision dead).
+    At most one campaign probe, first: the cheapest tier above the budget, only when another unexpired quote shows
+    a campaign brings it within the budget. A quote above the budget (a probe without the campaign, or a server
+    price above the list price) is never stored, so it cannot become the latest quote; it is noted in the
+    decision's values (budget_over) and the next tier is asked."""
+    cands, fit = await _budget_fit(ctx, conn, lead_id, budget)
+    if not fit:
+        return NO_FIT
+    probe = None
+    above = min((t for t in cands if Decimal(str(t["list_price"])) > budget),
+                key=lambda t: Decimal(str(t["list_price"])), default=None)
+    if ctx.settings.APPLY_CAMPAIGNS and above is not None:
+        cur = await db.latest_quote(conn, lead_id) if await _valid_quote(ctx, conn, lead_id) else None
+        if (cur is None or cur[0].ticket_type != above["ticket_type"]) and await (await conn.execute(
+                "select 1 from quotes where ticket_type = %s and expires_day >= %s and price <= %s limit 1",
+                (above["ticket_type"], ctx.sim_day, budget))).fetchone():
+            probe = above
+    over = []
+    for t in ([probe] if probe else []) + fit[:2]:  # at most 3 quotes per message: 1 probe + 2 base
+        q = await _new_quote(ctx, conn, lead_id, decision_id, tier=t["ticket_type"], store=False)
+        if q is None:
+            return None
+        if q is SOLD_OUT:
+            continue
+        if Decimal(str(q.price)) > budget:
+            over.append({"quote_id": q.quote_id, "ticket_type": q.ticket_type, "price": str(q.price)})
+            await conn.execute('update decisions set "values" = "values" || %s where id = %s',
+                               (Jsonb({"budget_over": over}), decision_id))
+            continue
+        await _store_quote(conn, q, decision_id)
+        return q, t
+    return NO_FIT
 
 
 async def _lead_ctx(ctx: Ctx, conn, lead_id: str) -> dict:
@@ -544,7 +626,7 @@ async def _text(ctx: Ctx, lead_ctx: dict, goal: str, action_type: str, channel: 
             return fb
         # a fast reply asks nothing, and names the price (via the placeholder) exactly when it has a quote for it
         fast_bad = goal.startswith("fast_reply") and (
-            has_question(text) or (PRICE_PLACEHOLDER in text) != (goal == "fast_reply:price"))
+            has_question(text) or (PRICE_PLACEHOLDER in text) != (goal in ("fast_reply:price", "fast_reply:budget")))
         if not fast_bad and check_text(text) is None and (await lint_text(ctx.llm, text, ctx.policies))[0]:
             return text
     return fb
@@ -575,30 +657,63 @@ async def _fast_reply(ctx: Ctx, conn, lead_id: str, d: Decision, may_quote: bool
     question; a price question gets the server's price via a valid quote (reused, or created if may_quote)."""
     did = await db.new_decision(conn, lead_id, ctx.sim_day, d)
     r = (await db.reply_targets(conn, [lead_id])).get(lead_id)
-    priced = False
-    if r and asks_price(r["text"] or ""):
-        priced = await _valid_quote(ctx, conn, lead_id)
-        if not priced and may_quote:
-            priced = await _new_quote(ctx, conn, lead_id, did) is not None
-            if not priced:
-                if (await (await conn.execute("select status from leads where lead_id = %s",
-                                              (lead_id,))).fetchone())[0] == "frozen":
-                    return "denied"
-                did = await db.new_decision(conn, lead_id, ctx.sim_day, d)  # that one is dead: answer without a price
-    goal = "fast_reply:price" if priced else "fast_reply"
+    priced, goal, chosen = False, None, None
+    budget = budget_from(r["text"] or "") if ctx.settings.BUDGET_TIER and r else None
+    if budget is not None and may_quote:  # design butce-katman 2: a budget below the price the lead would see
+        b = Decimal(str(budget))
+        q = await db.latest_quote(conn, lead_id) if await _valid_quote(ctx, conn, lead_id) else None
+        ref = Decimal(str(q[0].price)) if q else _list_price(ctx.policies, await _default_tier(ctx, conn, lead_id))
+        if ref is not None and b < ref:
+            got = await _budget_quote(ctx, conn, lead_id, did, b)
+            if got is NO_FIT:
+                goal = "fast_reply:budget_none"
+            elif got is not None:
+                goal, chosen = "fast_reply:budget", got
+            elif await _frozen(conn, lead_id):
+                return "denied"
+            else:  # that decision is dead (quote failed): close the message, never the price branch or a requote
+                return await _no_answer(conn, await db.new_decision(conn, lead_id, ctx.sim_day, d))
+        if goal is None and not fast_reply_target(r):  # only the budget made it a target, and nothing to say
+            return await _no_answer(conn, did)
+    if goal is None:
+        if r and asks_price(r["text"] or ""):
+            priced = await _valid_quote(ctx, conn, lead_id)
+            if not priced and may_quote:
+                priced = await _new_quote(ctx, conn, lead_id, did) is not None
+                if not priced:
+                    if await _frozen(conn, lead_id):
+                        return "denied"
+                    did = await db.new_decision(conn, lead_id, ctx.sim_day, d)  # that one is dead: no price then
+        goal = "fast_reply:price" if priced else "fast_reply"
     lead_ctx, lang = await _lead_ctx(ctx, conn, lead_id), await _lang(ctx, conn, lead_id)
+    if chosen:
+        lead_ctx["budget_tier"] = chosen[1].get("name") or chosen[1]["ticket_type"]
     text = await _text(ctx, lead_ctx, goal, d.action_type, d.channel, lang)
-    if not priced and text == _fb(goal, d.action_type, d.channel, pick_lang(lead_ctx, lang)):
+    if goal == "fast_reply" and text == _fb(goal, d.action_type, d.channel, pick_lang(lead_ctx, lang)):
         # the numberless template answers nothing: no touch for it, and reply_targets counts the message answered
-        await conn.execute("update decisions set status = 'dead', deny_reason = 'fast_reply: no answer',"
-                           " updated_at = now() where id = %s and status is null", (did,))
-        return "dead"
+        return await _no_answer(conn, did)
+    if chosen:
+        text = text.replace("{tier}", lead_ctx["budget_tier"])  # the template's slot; the writer never has one
     a = await _gate(ctx, conn, ProposedAction(lead_id=lead_id, action_type=d.action_type, channel=d.channel,
                                               goal=d.goal, ticket_type=None, source="agent", text=text,
                                               decision_id=did))
     if a is None:
         return "denied"
+    if chosen and (a.quote is None or a.quote.quote_id != chosen[0].quote_id):  # another quote became the latest
+        await db.incident(conn, lead_id, "budget_quote_replaced", {"decision_id": did, "quote_id": chosen[0].quote_id})
+        return await _no_answer(conn, did)  # answered: no requote for this message
     return await _send(ctx, conn, a, {"lead_id": lead_id, "channel": a.channel, "text": fill_price(text, a.quote)})
+
+
+async def _no_answer(conn, decision_id: int) -> str:
+    await conn.execute("update decisions set status = 'dead', deny_reason = 'fast_reply: no answer',"
+                       " updated_at = now() where id = %s and status is null", (decision_id,))
+    return "dead"
+
+
+async def _frozen(conn, lead_id: str) -> bool:
+    return (await (await conn.execute("select status from leads where lead_id = %s",
+                                      (lead_id,))).fetchone())[0] == "frozen"
 
 
 async def _confirm(ctx: Ctx, conn, lead_id: str, **override) -> str:
@@ -880,8 +995,11 @@ async def _act(ctx: Ctx, conn, yes_leads: set[str], blocked: set[str], st: TickS
         if d.action_type == "offer" and lead_id in waiting:
             continue  # the organizer answers within seconds; offering now would quote the wrong tier
         r = replies.get(lead_id)  # design 3: only where the policy waits; its own contact answers the message too
-        if (d.action_type == "wait" and fast_reply_target(r) and ls.consents.get(r["channel"]) == "ok"
+        if (d.action_type == "wait" and fast_reply_target(r, ctx.settings.BUDGET_TIER)
+                and ls.consents.get(r["channel"]) == "ok"
                 and ls.touches < ctx.settings.MAX_TOUCHES - (0 if ls.close_asked else 1)):  # one kept for the offer
+            if lead_id in waiting and ctx.settings.BUDGET_TIER and budget_from(r["text"] or "") is not None:
+                continue  # a budget waits for the eligibility answer, which may add a tier that fits
             d = Decision(action_type="follow_up", channel=r["channel"], goal="fast_reply", values={}, predicted={})
         if d.action_type != "wait":
             # a post-maybe follow_up stays text: the call's own handoff would be a second follow_up

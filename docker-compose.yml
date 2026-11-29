@@ -58,6 +58,7 @@ services:
       MATCHMAKING: ${MATCHMAKING:-false}
       FAST_REPLY: ${FAST_REPLY:-false}
       EVAL_SNAPSHOTS: ${EVAL_SNAPSHOTS:-false}
+      BUDGET_TIER: ${BUDGET_TIER:-false}
       KILL_FILE: /app/control/KILL
     volumes:
       - control:/app/control

@@ -76,6 +76,14 @@ _T = {
                          "yazabilirsiniz.",
                          "Hi, the current ticket price for you is {{price}}. Feel free to write here about anything "
                          "else."),
+    "fast_reply:budget": ("Merhaba, belirttiğiniz bütçeye uyan bir seçeneğimiz var: {tier}, güncel fiyatı {{price}}. "
+                          "Aklınıza takılan konuları buradan yazabilirsiniz.",
+                          "Hi, there is an option within the budget you mentioned: {tier}, currently {{price}}. "
+                          "Feel free to write here about anything else."),
+    "fast_reply:budget_none": ("Merhaba, bütçenizi paylaştığınız için teşekkürler. Açık söylemek gerekirse şu an bu "
+                               "bütçeye uyan bir bilet seçeneğimiz yok. Durum değişirse buradan yazabilirsiniz.",
+                               "Hi, thanks for sharing your budget. To be honest, we have no ticket option within it "
+                               "right now. Feel free to write here if that changes."),
 }
 _Q = {
     "motivation": ("Etkinlikten en çok ne bekliyorsunuz?", "What do you hope to get out of the event?"),
@@ -91,7 +99,8 @@ _Q = {
 def _kind(goal: str) -> str:
     if goal in ATTRS:
         return "ask"
-    if goal in ("human", "confirm", "call_handoff", "fast_reply", "fast_reply:price"):
+    if goal in ("human", "confirm", "call_handoff", "fast_reply", "fast_reply:price", "fast_reply:budget",
+                "fast_reply:budget_none"):
         return goal
     if goal == "offer" or goal in ATTRS["motivation"]:  # offer angle
         return "offer"

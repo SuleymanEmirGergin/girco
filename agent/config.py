@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     MATCHMAKING: bool = False
     FAST_REPLY: bool = False  # design 2026-11-29 hizli-cevap
     EVAL_SNAPSHOTS: bool = False  # design 2026-11-29 skor-tablosu
+    BUDGET_TIER: bool = False  # design 2026-11-29 butce-katman, only with FAST_REPLY
 
 
 @lru_cache

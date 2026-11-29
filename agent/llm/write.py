@@ -24,7 +24,11 @@ FAST_REPLY_RULES = (
     "not ask them to buy. Never use the words guarantee, garanti, promise or söz, not even negated: say "
     "\"kesinleşmiş değil / karar organizatörde\" or \"not certain / the organizer decides\"; a meeting is a request. "
     "For goal fast_reply:price state the price exactly as {{price}}, once per language part; for goal fast_reply never "
-    "mention a price or the placeholder. Write in exactly one language unless the language line asks for Turkish and "
+    "mention a price or the placeholder. For goal fast_reply:budget say the option named in lead_context budget_tier "
+    "fits the budget they mentioned, state its price exactly as {{price}} once per language part, add at most one "
+    "short sentence on what that tier includes taken only from the event facts, and never repeat the customer's "
+    "amount. For goal fast_reply:budget_none say plainly and kindly that no ticket option fits that budget right "
+    "now; no price, no placeholder, no other offer, no pressure. Write in exactly one language unless the language line asks for Turkish and "
     "English."
 )
 
