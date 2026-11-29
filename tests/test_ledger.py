@@ -257,6 +257,13 @@ async def test_reconcile_writes_order_and_quote_from_our_yes(adb_conn):
     assert again["rows"][0]["status"] == "reconciled"
 
 
+async def test_reconcile_closes_the_lead_at_once(adb_conn):
+    await adb_conn.execute("insert into leads (lead_id, status) values ('L1', 'offered')")
+    await _approval_event(adb_conn)
+    await ledger.run(adb_conn, Port([_order(1, amount_usd=169)]))
+    assert (await (await adb_conn.execute("select status from leads")).fetchone())[0] == "won"
+
+
 @pytest.mark.parametrize("order", [_order(1), _order(1, approval_id=None)])
 async def test_reconcile_needs_our_approval_event(adb_conn, order):
     if order["approval_id"] is None:

@@ -226,6 +226,8 @@ async def reconcile(conn, server: list[dict], approvals: dict) -> int:
                     "insert into quotes (quote_id, lead_id, ticket_type, price, currency, raw)"
                     " values (%s, %s, %s, %s, 'USD', %s) on conflict (quote_id) do nothing",
                     (quote, lead, o.get("tier_id") or "unknown", amount, Jsonb({"source": _SOURCE})))
+                # same as the executor's confirm: an order closes the lead at once, not at the next daily refresh
+                await conn.execute("update leads set status = 'won', updated_at = now() where lead_id = %s", (lead,))
                 written += 1
     return written
 

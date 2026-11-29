@@ -632,6 +632,20 @@ async def test_a_lead_the_old_rule_closed_without_an_order_is_reopened_once(env,
     assert rows(env.conn, "select status, updated_at from leads") == first  # idempotent: no flip-flop
 
 
+@pytest.mark.parametrize("intent", ["no", "opt_out"])
+async def test_a_won_lead_that_said_no_is_not_reopened(env, intent):
+    port = StubPort([booked(has_order=False)])
+    ctx = await boot(env, port)
+    async with env.pool.connection() as conn:
+        await loop._refresh_leads(ctx, conn)
+        env.conn.execute("update leads set status = 'won'")
+        env.conn.execute("insert into events (event_id, lead_id, type, sim_day, payload) values"
+                         " ('EN', 'L1', 'message.received', 1, jsonb_build_object('signal',"
+                         " jsonb_build_object('intent', %s::text)))", (intent,))
+        await loop._refresh_leads(ctx, conn)
+    assert rows(env.conn, "select status from leads") == [("won",)]
+
+
 @pytest.mark.parametrize("status", ["pending", "confirmed"])
 async def test_a_won_lead_with_a_local_order_row_stays_won(env, status):
     port = StubPort([booked(has_order=False)])

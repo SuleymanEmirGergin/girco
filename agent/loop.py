@@ -331,7 +331,10 @@ async def _refresh_leads(ctx: Ctx, conn) -> None:
     await conn.execute(
         "update leads l set status = case when close_asked then 'offered' else 'new' end, updated_at = now()"
         " where status = 'won' and persona->>'deal_stage' = 'booked' and persona->'has_order' = 'false'"
-        " and not exists (select 1 from orders o where o.lead_id = l.lead_id)")
+        " and not exists (select 1 from orders o where o.lead_id = l.lead_id)"
+        # a no or opt-out heard while it sat as won keeps it closed: apply_intent leaves a won status untouched
+        " and not exists (select 1 from events e where e.lead_id = l.lead_id"
+        " and e.payload->'signal'->>'intent' in ('no', 'opt_out'))")
 
 
 async def _belief(conn, lead_id: str) -> Belief:
