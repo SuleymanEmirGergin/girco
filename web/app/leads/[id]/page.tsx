@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
 import BeliefBars from "@/components/BeliefBars";
 import DecisionScores from "@/components/DecisionScores";
 import Transcript from "@/components/Transcript";
@@ -21,7 +20,15 @@ const CMD_TONE: Record<string, string> = { denied: "text-bad", done: "text-good"
 export default async function LeadPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params; // Next already decodes route params
   const data = await getLead(id);
-  if (!data) notFound();
+  // In-app empty state instead of Next's unstyled 404 (fresh deploy, or a stale link).
+  if (!data) return (
+    <div className="space-y-6">
+      <Link href="/leads" className="t13 inline-flex items-center gap-1 text-dim hover:underline">
+        <Icon name="arrow-back-up" size={14} /> Leadler
+      </Link>
+      <Card><p className="t14 py-6 text-center text-dim">Lead <span className="mono">{id}</span> bulunamadı. Ajan henüz bu leadi yüklememiş olabilir.</p></Card>
+    </div>
+  );
   const { lead, snaps, decision, brief, timeline, commands, consents, match } = data;
   const matchState = matchLabel(match?.state);
   const ro = isReadonly();
