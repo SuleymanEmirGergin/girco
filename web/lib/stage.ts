@@ -38,10 +38,16 @@ export const IST = { lon: 28.97, lat: 41.01 };
 // English spellings of cities whose CITIES name is Turkish.
 const ALIASES: Record<string, string> = {
   london: "Londra", munich: "Münih", zurich: "Zürih", vienna: "Viyana", brussels: "Brüksel", baku: "Bakü", tbilisi: "Tiflis",
+  munchen: "Münih", wien: "Viyana", bruxelles: "Brüksel",
+  // organizer cities not on the 22-city globe snap to the nearest hub
+  houston: "Austin", dallas: "Austin", washington: "New York", philadelphia: "New York", jersey: "New York",
+  "san jose": "San Francisco", phoenix: "Los Angeles", atlanta: "Miami", rotterdam: "Amsterdam",
 };
+// Lowercase and strip diacritics so "München" and "Zürich" match.
+const fold = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
 const NAMES: [string, string][] = [
-  ...CITIES.map((c): [string, string] => [c.name.toLowerCase(), c.name]),
-  ...Object.entries(ALIASES),
+  ...CITIES.map((c): [string, string] => [fold(c.name), c.name]),
+  ...Object.entries(ALIASES).map(([k, v]): [string, string] => [fold(k), v]),
 ];
 
 /** FNV-1a, unsigned 32 bit, over UTF-16 code units. */
@@ -60,7 +66,7 @@ export function normRegion(r: string): Region {
 
 function findCity(v: unknown): string | null {
   if (typeof v !== "string") return null;
-  const s = v.toLowerCase();
+  const s = fold(v);
   return NAMES.find(([k]) => s.includes(k))?.[1] ?? null;
 }
 
