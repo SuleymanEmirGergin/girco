@@ -12,7 +12,10 @@ test("cityOf reads persona.location", () => {
 test("cityOf reads persona.location.city from the organizer shape", () => {
   const p = { location: { city: "Zurich", state: "ZH", country: "Switzerland", time_zone: "Europe/Zurich" } };
   assert.deepEqual(cityOf(p, "US", "L1"), { city: "Zürih", inferred: false });
-  assert.equal(cityOf({ location: { city: "Houston" } }, "US", "L1").inferred, true);
+  assert.deepEqual(cityOf({ location: { city: "Houston" } }, "US", "L1"), { city: "Austin", inferred: false });
+  assert.equal(cityOf({ location: { city: "Sydney" } }, "other", "L1").inferred, true);
+  assert.deepEqual(cityOf({ city: "München" }, "EU", "L1"), { city: "Münih", inferred: false });
+  assert.deepEqual(cityOf({ city: "Zürich" }, "EU", "L1"), { city: "Zürih", inferred: false });
 });
 test("cityOf is deterministic and stays in the region pool", () => {
   const a = cityOf({}, "US", "L0042"), b = cityOf({}, "US", "L0042");

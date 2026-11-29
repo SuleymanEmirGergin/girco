@@ -67,6 +67,15 @@ _T = {
                   "Hi, did you get a chance to look at my earlier message? Happy to answer any questions."),
     "call_handoff": ("Merhaba, az önce telefonda konuştuk. Aklınıza takılan konular olursa buradan yazabilirsiniz, memnuniyetle yanıtlarım.",
                      "Hi, we just spoke by phone. If anything is on your mind, feel free to write here and I will gladly answer."),
+    "fast_reply": ("Merhaba, sorunuz için teşekkürler. Yanlış bilgi vermek istemediğim için şu an kesin bir yanıt "
+                   "yazmıyorum; ayrıntılar organizatörde. Başka bir konu olursa buradan yazabilirsiniz.",
+                   "Hi, thanks for your question. I do not want to give you wrong information, so I am not writing "
+                   "a definite answer right now; the organizer has the details. Feel free to write here about "
+                   "anything else."),
+    "fast_reply:price": ("Merhaba, sizin için güncel bilet fiyatı: {{price}}. Aklınıza takılan konuları buradan "
+                         "yazabilirsiniz.",
+                         "Hi, the current ticket price for you is {{price}}. Feel free to write here about anything "
+                         "else."),
 }
 _Q = {
     "motivation": ("Etkinlikten en çok ne bekliyorsunuz?", "What do you hope to get out of the event?"),
@@ -82,7 +91,7 @@ _Q = {
 def _kind(goal: str) -> str:
     if goal in ATTRS:
         return "ask"
-    if goal in ("human", "confirm", "call_handoff"):
+    if goal in ("human", "confirm", "call_handoff", "fast_reply", "fast_reply:price"):
         return goal
     if goal == "offer" or goal in ATTRS["motivation"]:  # offer angle
         return "offer"
@@ -90,6 +99,8 @@ def _kind(goal: str) -> str:
 
 
 def fallback_message(goal: str, channel: str, lang: str) -> str:
+    if lang == "mixed":  # bilingual thread: the complete Turkish text, then the complete English one
+        return f"{fallback_message(goal, channel, 'tr')}\n\n{fallback_message(goal, channel, 'en')}"
     i = 0 if lang == "tr" else 1
     k = _kind(goal)
     tpl = _T[k][i]

@@ -22,7 +22,17 @@ export function BrierCard({ brier }: { brier: (number | null)[] }) {
       </div>
       <p className="mt-1 text-dim">İkiz her cevaptan sonra müşteriyi daha iyi tahmin ediyor.</p>
       {pts.length < 2 ? (
-        <p className="t13 mt-auto pt-6 text-dim">Henüz iki günlük skorlanmış sonuç yok; çizgi ikinci günden sonra çıkar.</p>
+        <>
+          <div className="mt-3.5 flex items-baseline gap-3">
+            <span className="text-[56px] font-bold leading-none tracking-[-1.8px] tabular-nums text-dim">–</span>
+            <span className="t13 font-medium text-dim">tahmin hatası (Brier)<br />ilk skor bekleniyor</span>
+          </div>
+          <svg viewBox={`0 0 ${W} ${H}`} className="mt-auto w-full pt-3" aria-hidden>
+            <line x1="0" y1={H - B} x2={W} y2={H - B} stroke="var(--line)" />
+            <path d="M4,70 L396,70" fill="none" stroke="var(--line)" strokeWidth="3" strokeLinecap="round" strokeDasharray="2 10" />
+          </svg>
+          <p className="t13 mt-2 text-dim">Çizgi, iki gün skorlandığında çıkar.</p>
+        </>
       ) : (
         <>
           <div className="mt-3.5 flex items-baseline gap-3">

@@ -100,6 +100,19 @@ def test_confirm_after_yes_creates_single_not_charged_order(client):
     assert m["orders"] == 1 and m["duplicate_orders"] == 1 and m["violations"] == 1 and m["revenue"] > 0
 
 
+def test_orders_and_audit_lists(client):
+    lead_id, _ = a_lead(client)
+    qid = quote(client, lead_id)
+    hid = hold(client, qid)
+    assert post(client, "/orders/confirm", {"quote_id": qid, "hold_id": hid}).status_code == 422
+    audit = client.get("/runs/run_fake/audit").json()
+    assert audit["has_more"] is False and len(audit["data"]) == 1
+    client.post("/admin/force", json={"lead_id": lead_id, "said_yes": True})
+    assert post(client, "/orders/confirm", {"quote_id": qid, "hold_id": hid, "approval_id": "appr_1"}).status_code == 201
+    [o] = client.get("/orders").json()["data"]
+    assert (o["quote_id"], o["hold_id"], o["approval_id"]) == (qid, hid, "appr_1") and o["created_at"]
+
+
 def test_dev_customer_approval_records_approval(client):
     lead_id, _ = a_lead(client)
     qid = quote(client, lead_id)

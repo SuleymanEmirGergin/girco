@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     CALL_HANDOFF: bool = False
     VOICE_ROTATION: bool = False
     MATCHMAKING: bool = False
+    FAST_REPLY: bool = False  # design 2026-11-29 hizli-cevap
 
 
 @lru_cache

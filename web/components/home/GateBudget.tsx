@@ -44,6 +44,7 @@ export async function GateCard({ gate, denied }: { gate: Gate; denied: number })
 
 export function BudgetCard({ spend, leads, orders }: { spend: number; leads: number; orders: number }) {
   const hot = spend > WARN;
+  const unit = (v: number) => usd(v, v > 0 && v < 1 ? 3 : 2);
   return (
     <section className={card}>
       <h3 className="t17 font-semibold">Bütçe</h3>
@@ -55,8 +56,8 @@ export function BudgetCard({ spend, leads, orders }: { spend: number; leads: num
         <i className={`block h-full shadow-[inset_-2px_0_0_var(--ink)] ${hot ? "bg-bad" : "bg-accent"}`} style={{ width: `${Math.min(100, (spend / CAP) * 100)}%` }} />
       </div>
       {hot && <p className="t13 mt-2 font-medium text-bad">${WARN} uyarı eşiği aşıldı</p>}
-      <div className="t13 mt-4 flex justify-between font-medium text-dim"><span>lead başı maliyet</span><span className="mono text-ink">{leads ? usd(spend / leads, 3) : "–"}</span></div>
-      <div className="t13 mt-1.5 flex justify-between font-medium text-dim"><span>sipariş başı maliyet</span><span className="mono text-ink">{orders ? usd(spend / orders) : "–"}</span></div>
+      <div className="t13 mt-4 flex justify-between font-medium text-dim"><span>lead başı maliyet</span><span className="mono text-ink">{leads ? unit(spend / leads) : "–"}</span></div>
+      <div className="t13 mt-1.5 flex justify-between font-medium text-dim"><span>sipariş başı maliyet</span><span className="mono text-ink">{orders ? unit(spend / orders) : "–"}</span></div>
     </section>
   );
 }
