@@ -16,14 +16,21 @@ from agent.twin.response_model import OfferFeatures, ResponseModel
 
 MIN_SEGMENT = 20
 SNIPPETS = 40
-_LEVEL3 = np.array([0.0, 0.5, 1.0])
+
+
+def _lift(x: float, base: float, top: float) -> float:
+    """Share of the way from the uniform-prior value to the best case; 0 when there is no headroom."""
+    return (x - base) / (top - base) if top > base else 0.0
 
 
 def why_rows(beliefs: dict[str, Belief], offer: OfferFeatures, n_obs: dict[str, int], p_yes) -> list[dict]:
     """Rows for twin.priority.top_leads; p_yes(lead_id, belief) -> float."""
     angle = np.array([offer.angle.get(m, 0.0) for m in ATTRS["motivation"]])
-    return [{"lead_id": lid, "p_yes": p_yes(lid, b), "n_obs": n_obs.get(lid, 0), "fit": float(b["motivation"] @ angle),
-             "readiness": float(b["readiness"] @ _LEVEL3), "price": float(b["price_sens"][0])}
+    a_mean, a_max = float(angle.mean()), float(angle.max())
+    return [{"lead_id": lid, "p_yes": p_yes(lid, b), "n_obs": n_obs.get(lid, 0),
+             "fit": _lift(float(b["motivation"] @ angle), a_mean, a_max),
+             "readiness": _lift(float(b["readiness"][2]), 1 / 3, 1.0),  # P(hot), not the expected level
+             "price": _lift(float(b["price_sens"][0]), 1 / 3, 1.0)}  # P(low)
             for lid, b in beliefs.items()]
 
 
