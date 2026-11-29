@@ -10,7 +10,7 @@ from decimal import Decimal  # noqa: E402
 import pytest  # noqa: E402
 
 from agent import loop  # noqa: E402
-from agent.contracts import Event, Lead, Quote  # noqa: E402
+from agent.contracts import Event, Lead, Quote, SandboxRetryable  # noqa: E402
 from agent.llm.lint import LintOut  # noqa: E402
 from agent.llm.write import WriterOut  # noqa: E402
 from agent.safety.gate import price_text  # noqa: E402
@@ -26,11 +26,12 @@ POLICIES = {"banned_claims": [], "ticket_types": sorted(
 
 
 class TierPort(StubPort):
-    """StubPort quoting like the fake sandbox: list price, then its best campaign when campaigns is on."""
+    """StubPort quoting like the fake sandbox: list price, then its best campaign when campaigns is on.
+    prices: a server final price per tier that overrides that (e.g. above a stale list price)."""
 
-    def __init__(self, leads, campaigns=True, **kw):
+    def __init__(self, leads, campaigns=True, prices=None, **kw):
         super().__init__(leads, **kw)
-        self.campaigns = campaigns
+        self.campaigns, self.prices = campaigns, prices or {}
 
     async def get_policies(self):
         return POLICIES
@@ -42,6 +43,7 @@ class TierPort(StubPort):
         price = Decimal(str(next(t["price_usd"] for t in fake.TIERS if t["id"] == ticket_type)))
         pct = max(fake._campaigns(ticket_type).values(), default=0) if self.campaigns else 0
         price -= (price * Decimal(str(pct))).quantize(Decimal("0.01"))
+        price = Decimal(self.prices.get(ticket_type, price))
         return Quote(quote_id=f"Q{len(self.writes)}-{ticket_type}", lead_id=lead_id, ticket_type=ticket_type,
                      price=price, currency="USD", expires_day=30, raw={})
 
@@ -97,6 +99,28 @@ def hint(env, price="231.20"):
     """Another lead's unexpired Founder quote within the budget: the server's proof a campaign can make it fit."""
     env.conn.execute("insert into quotes (quote_id, lead_id, ticket_type, price, currency, expires_day)"
                      " values ('QH', 'L2', 'pass_founder', %s, 'USD', 30)", (price,))
+
+
+def over_prices(env):
+    """The prices of the quotes the budget reply asked for and did not keep (above the budget)."""
+    [(over,)] = rows(env.conn, """select "values"->'budget_over' from decisions where goal = 'fast_reply'"""
+                               " and \"values\" ? 'budget_over'")
+    return [o["price"] for o in over]
+
+
+def assert_none_reply(env, port):
+    text = port.sent_to("L1")[-1][3]
+    assert not re.search(r"\d", text) and "?" not in text and "bütçeye uyan bir bilet seçeneğimiz yok" in text
+    assert fast_rows(env)[-1] == ("done", None)
+
+
+async def quiet_ticks(ctx, port, env, n=3):
+    """n more ticks without events: the message stays answered, no quote, no decision, no send."""
+    before = (port.quotes(), fast_rows(env), len(port.sent_to("L1")))
+    for _ in range(n):
+        port.batches = [[]]
+        await loop.tick(ctx)
+    assert (port.quotes(), fast_rows(env), len(port.sent_to("L1"))) == before
 
 
 def assert_budget_reply(env, port, tier, price, name):
@@ -172,8 +196,7 @@ async def test_260_probe_that_does_not_fit_is_not_stored(env):
         ("pass_founder", Decimal("289.00")), ("pass_community", Decimal("149.00"))]  # the probe is not stored
     qid = assert_budget_reply(env, port, "pass_community", "149.00", "Community Pass")
     assert port.sent_to("L1", "quote")[-1][2].endswith("|b:pass_community") and qid.endswith("pass_community")
-    [(probe,)] = rows(env.conn, """select "values"->'budget_probe'->>'price' from decisions where goal = 'fast_reply'""")
-    assert probe == "289.00"
+    assert over_prices(env) == ["289.00"]
 
 
 async def test_100_without_student_eligibility_says_nothing_fits(env):
@@ -181,9 +204,8 @@ async def test_100_without_student_eligibility_says_nothing_fits(env):
     assert port.quotes() == ["pass_community"]
     await say(ctx, port, "~$100")
     assert port.quotes() == ["pass_community"]  # no quote at all
-    text = port.sent_to("L1")[-1][3]
-    assert not re.search(r"\d", text) and "?" not in text and "bütçeye uyan bir bilet seçeneğimiz yok" in text
-    assert fast_rows(env) == [("done", None)]
+    assert_none_reply(env, port)
+    assert len(fast_rows(env)) == 1
 
 
 async def test_100_with_student_eligibility_gets_the_student_pass(env):
@@ -255,3 +277,65 @@ async def test_the_budget_reply_does_not_ask_to_buy(env):
     await say(ctx, port, "~$180")
     assert_budget_reply(env, port, "pass_community", "149.00", "Community Pass")
     assert rows(env.conn, "select close_asked from leads where lead_id = 'L1'") == [(False,)]
+
+
+# the budget branch never falls through: a fitting stored quote, budget_none, or the message closed ---------------
+
+async def test_a_server_price_above_the_budget_is_not_stored_and_says_nothing_fits(env):
+    ctx, port, _ = await offered(env, "pass_founder", prices={"pass_community": "199.00"})  # list price 149
+    old = latest(env)
+    await say(ctx, port, "~$180")
+    assert port.quotes() == ["pass_founder", "pass_community"]
+    assert latest(env) == old and over_prices(env) == ["199.00"]  # the 199 quote is never the lead's latest
+    assert_none_reply(env, port)
+    await quiet_ticks(ctx, port, env)
+
+
+async def test_a_price_question_whose_fitting_tiers_are_all_sold_out_says_nothing_fits(env):
+    sold = error_for(409, '{"error": {"code": "TIER_SOLD_OUT", "message": "no seats", "request_id": "r",'
+                          ' "retryable": false}}')
+    ctx, port, _ = await offered(env, "pass_investor", [eligibility("pass_investor")], port_campaigns=False,
+                                 quote_errors=[None, None, sold])  # offer; probe 289 (no campaign); community sold out
+    old = latest(env)
+    hint(env)
+    await say(ctx, port, "fiyatı ne kadar, bütçem $260")
+    assert port.quotes() == ["pass_investor", "pass_founder", "pass_community"]
+    assert latest(env) == old and over_prices(env) == ["289.00"]
+    assert_none_reply(env, port)  # not the price branch with the investor quote
+    await quiet_ticks(ctx, port, env)
+
+
+async def test_a_failed_budget_quote_closes_the_message(env, monkeypatch):
+    monkeypatch.setattr(loop, "QUOTE_BACKOFF_S", (0, 0))
+    ctx, port, _ = await offered(env, "pass_founder", quote_errors=[None] + [SandboxRetryable(500, "busy")] * 3)
+    await say(ctx, port, "fiyatı ne kadar, bütçem ~$180")  # a price question: never the founder quote's price
+    assert port.quotes() == ["pass_founder"] + ["pass_community"] * 3  # the same key, retries used up
+    assert len(port.sent_to("L1")) == 1  # no send, no price branch
+    assert [r[0] for r in fast_rows(env)] == ["dead", "dead"] and fast_rows(env)[-1][1] == "fast_reply: no answer"
+    assert rows(env.conn, "select status from leads where lead_id = 'L1'") != [("frozen",)]
+    await quiet_ticks(ctx, port, env)
+
+
+async def test_a_budget_price_question_while_awaiting_eligibility_waits(env):
+    ctx, port, _ = await offered(env, "pass_founder")
+    env.conn.execute("insert into kv (key, value) values ('eligibility_asked', '{\"L1\": 0}')"
+                     " on conflict (key) do update set value = excluded.value")
+    await say(ctx, port, "fiyatı ne kadar, bütçem ~$180")
+    assert fast_rows(env) == [] and len(port.sent_to("L1")) == 1 and port.quotes() == ["pass_founder"]
+
+
+async def test_a_replaced_budget_quote_closes_the_message(env, monkeypatch):
+    ctx, port, _ = await offered(env, "pass_founder")
+    lead_ctx = loop._lead_ctx
+
+    async def newer_quote_first(ctx_, conn, lead_id):  # another quote lands between the budget quote and the gate
+        await conn.execute("insert into quotes (quote_id, lead_id, ticket_type, price, currency, expires_day)"
+                           " values ('QX', 'L1', 'pass_community', 149, 'USD', 30)")
+        return await lead_ctx(ctx_, conn, lead_id)
+
+    monkeypatch.setattr(loop, "_lead_ctx", newer_quote_first)
+    await say(ctx, port, "~$180")
+    monkeypatch.setattr(loop, "_lead_ctx", lead_ctx)
+    assert len(port.sent_to("L1")) == 1 and fast_rows(env) == [("dead", "fast_reply: no answer")]
+    assert rows(env.conn, "select count(*) from incidents where kind = 'budget_quote_replaced'") == [(1,)]
+    await quiet_ticks(ctx, port, env)

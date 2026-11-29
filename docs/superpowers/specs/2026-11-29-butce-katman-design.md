@@ -39,6 +39,8 @@ Adaylar: `policies.ticket_types` içinde `requires_approval` olmayanlar + `_elig
 3. Yoklama (en fazla 1): `APPLY_CAMPAIGNS` açıksa, `list_price > B` olan en ucuz aday `probe`'tur; ancak (a) lead'in geçerli son teklifinin katmanı değilse (o fiyatın `> B` olduğunu zaten biliyoruz) ve (b) `quotes` tablosunda o katman için herhangi bir lead'e ait süresi geçmemiş `price <= B` teklif varsa (kampanyayla sığabildiğinin sunucu kanıtı; yalnızca ipucu). İpucu yoksa yoklama yok.
 4. Sıra **önce yoklama, sonra base**: `create_quote(probe)`; `price <= B` ise seçilen odur, base hiç istenmez. Sığmazsa yerel `quotes`'a **yazılmaz** (kararın `values`'ına not), ardından `create_quote(base)`.
 5. Base `TIER_SOLD_OUT`/`ELIGIBILITY_NOT_MET` dönerse `fit` içindeki bir alt katman denenir. Mesaj başına en fazla 3 `create_quote` (1 yoklama + 2 base). 403/422 bugünkü gibi lead'i dondurur.
+6. Her dönen teklif `price <= B` diye kontrol edilir (yalnızca yoklama değil: sunucu son fiyatı açılıştaki `list_price`'ı aşabilir). Aşan teklif saklanmaz, kararın `values.budget_over` listesine yazılır, sıradaki `fit` katmanı denenir. Hiçbiri uymazsa (hepsi tükendi ya da bütçeyi aştı) sonuç **uyan yok** (§5, `budget_none`).
+7. Bütçe dalına girildiyse (`B < ref`) mesaj üç sonuçtan biriyle kapanır: `price <= B` saklı teklifle cevap, `budget_none`, ya da `dead` + `'fast_reply: no answer'` (teklif yeniden denemeler sonunda başarısız, ya da kapıdan sonra teklif değişti `budget_quote_replaced`). Fiyat sorusu dalına hiç düşmez, sonraki tick aynı mesaj için sunucuya yeniden teklif yazmaz. Lead yeterlilik cevabı bekliyorsa ve mesajda bütçe varsa (fiyat sorusu olsa da) o tick atlanır.
 
 `_new_quote` kopyalanmaz: isteğe bağlı `tier` (verilirse `_tier` ve `alt` atlanır, anahtar `…|b:{tier}`) ve `store=False` (insert'i çağıran yapar) parametreleri alır; yeniden deneme/dondurma mantığı tek yerde kalır.
 
@@ -112,3 +114,4 @@ Canlı karşılıkları parantez içinde (169 / 289→231.2 / 549 / 89).
 - Politika o tick'te `ask`/`follow_up`/arama seçerse bütçe mesajı cevaplanmış sayılır, bütçe cevabı gitmez; `offer` seçerse teklif `_tier` üzerinden bütçeye uyan katmanla (yoklamasız) gider.
 - En ucuz katmana kampanya gelirse ve bütçe liste fiyatının altındaysa yoklanmaz (§4).
 - `budget_from` yalnızca USD okur; başka para birimi bu dalı tetiklemez.
+- Bütçeyi aşan ya da `budget_none` öncesi istenmiş teklifler sunucuda en yeni teklif olarak kalabilir; yerelde saklanmadıkları için sonraki bir "evet" onları sipariş edemez (`_confirm` yerel son teklife bakar).

@@ -53,7 +53,7 @@ FIRST = {"opt_out": 0, "no": 1}  # safety-relevant intents are applied before an
 TEXT_CHANNELS = ("whatsapp", "email")
 FAILED = object()  # _step's result when the step raised
 SOLD_OUT = object()  # _new_quote(tier=...): the server refused that tier as sold out / not eligible, nothing recorded
-NO_FIT = object()  # _budget_quote: no tier's list price fits the budget, no quote asked for
+NO_FIT = object()  # _budget_quote: no tier fits the budget (by list price, or every quote sold out / above it)
 
 
 @dataclass
@@ -544,10 +544,12 @@ async def _store_quote(conn, q, decision_id: int) -> None:
 
 async def _budget_quote(ctx: Ctx, conn, lead_id: str, decision_id: int, budget: Decimal):
     """Design butce-katman 3: (quote, tier) of the dearest tier the budget fits, stored as the lead's newest quote;
-    NO_FIT when no list price fits (nothing asked); None when refused (frozen, or the decision dead).
+    NO_FIT when no list price fits (nothing asked) or every quote asked was sold out or above the budget;
+    None when refused (frozen, or the decision dead).
     At most one campaign probe, first: the cheapest tier above the budget, only when another unexpired quote shows
-    a campaign brings it within the budget. A probe that does not fit is never stored, so it cannot become the
-    latest quote, and the base asked after it is the server's newest quote too."""
+    a campaign brings it within the budget. A quote above the budget (a probe without the campaign, or a server
+    price above the list price) is never stored, so it cannot become the latest quote; it is noted in the
+    decision's values (budget_over) and the next tier is asked."""
     cands, fit = await _budget_fit(ctx, conn, lead_id, budget)
     if not fit:
         return NO_FIT
@@ -560,22 +562,21 @@ async def _budget_quote(ctx: Ctx, conn, lead_id: str, decision_id: int, budget: 
                 "select 1 from quotes where ticket_type = %s and expires_day >= %s and price <= %s limit 1",
                 (above["ticket_type"], ctx.sim_day, budget))).fetchone():
             probe = above
+    over = []
     for t in ([probe] if probe else []) + fit[:2]:  # at most 3 quotes per message: 1 probe + 2 base
         q = await _new_quote(ctx, conn, lead_id, decision_id, tier=t["ticket_type"], store=False)
         if q is None:
             return None
         if q is SOLD_OUT:
             continue
-        if t is probe and Decimal(str(q.price)) > budget:
-            await conn.execute('update decisions set "values" = "values" || %s where id = %s', (Jsonb({
-                "budget_probe": {"quote_id": q.quote_id, "ticket_type": q.ticket_type, "price": str(q.price)}}),
-                decision_id))
+        if Decimal(str(q.price)) > budget:
+            over.append({"quote_id": q.quote_id, "ticket_type": q.ticket_type, "price": str(q.price)})
+            await conn.execute('update decisions set "values" = "values" || %s where id = %s',
+                               (Jsonb({"budget_over": over}), decision_id))
             continue
         await _store_quote(conn, q, decision_id)
         return q, t
-    await conn.execute("update decisions set status = 'dead', deny_reason = 'quote failed: no budget tier left',"
-                       " updated_at = now() where id = %s and status is null", (decision_id,))
-    return None
+    return NO_FIT
 
 
 async def _lead_ctx(ctx: Ctx, conn, lead_id: str) -> dict:
@@ -659,8 +660,8 @@ async def _fast_reply(ctx: Ctx, conn, lead_id: str, d: Decision, may_quote: bool
                 goal, chosen = "fast_reply:budget", got
             elif await _frozen(conn, lead_id):
                 return "denied"
-            else:  # that decision is dead; no more quotes for this message
-                did, may_quote = await db.new_decision(conn, lead_id, ctx.sim_day, d), False
+            else:  # that decision is dead (quote failed): close the message, never the price branch or a requote
+                return await _no_answer(conn, await db.new_decision(conn, lead_id, ctx.sim_day, d))
         if goal is None and not fast_reply_target(r):  # only the budget made it a target, and nothing to say
             return await _no_answer(conn, did)
     if goal is None:
@@ -688,10 +689,8 @@ async def _fast_reply(ctx: Ctx, conn, lead_id: str, d: Decision, may_quote: bool
     if a is None:
         return "denied"
     if chosen and (a.quote is None or a.quote.quote_id != chosen[0].quote_id):  # another quote became the latest
-        await conn.execute("update decisions set status = 'dead', deny_reason = 'fast_reply: budget quote replaced',"
-                           " updated_at = now() where id = %s and status is null", (did,))
         await db.incident(conn, lead_id, "budget_quote_replaced", {"decision_id": did, "quote_id": chosen[0].quote_id})
-        return "dead"
+        return await _no_answer(conn, did)  # answered: no requote for this message
     return await _send(ctx, conn, a, {"lead_id": lead_id, "channel": a.channel, "text": fill_price(text, a.quote)})
 
 
@@ -980,8 +979,8 @@ async def _act(ctx: Ctx, conn, yes_leads: set[str], blocked: set[str], st: TickS
         if (d.action_type == "wait" and fast_reply_target(r, ctx.settings.BUDGET_TIER)
                 and ls.consents.get(r["channel"]) == "ok"
                 and ls.touches < ctx.settings.MAX_TOUCHES - (0 if ls.close_asked else 1)):  # one kept for the offer
-            if lead_id in waiting and not fast_reply_target(r):
-                continue  # a budget-only target waits for the eligibility answer, which may add a tier that fits
+            if lead_id in waiting and ctx.settings.BUDGET_TIER and budget_from(r["text"] or "") is not None:
+                continue  # a budget waits for the eligibility answer, which may add a tier that fits
             d = Decision(action_type="follow_up", channel=r["channel"], goal="fast_reply", values={}, predicted={})
         if d.action_type != "wait":
             job = _on_lead(ctx, sem, lead_id, _call, d, st) if d.channel == "voice" else _on_lead(
