@@ -1242,7 +1242,7 @@ async def _act(ctx: Ctx, conn, yes_leads: set[str], blocked: set[str], st: TickS
                 ctx, sem, lead_id, _message, d, lead_id not in waiting)  # awaiting eligibility: no new quote
             jobs.append((lead_id, False, job))
     # orders first: the sandbox allows ~1 request/s, so a full tick takes minutes and a yes must not wait behind it
-    jobs.sort(key=lambda j: not j[1])
+    jobs = _job_order(jobs, states)
     n = sum(1 for j in jobs if j[1])
     results = (await asyncio.gather(*(j for _, _, j in jobs[:n]), return_exceptions=True)
                + await asyncio.gather(*(j for _, _, j in jobs[n:]), return_exceptions=True))
@@ -1251,6 +1251,12 @@ async def _act(ctx: Ctx, conn, yes_leads: set[str], blocked: set[str], st: TickS
             await db.incident(conn, lead_id, "lead_failed", {"error": repr(r)[:1000]})
         else:
             _tally(st, r, is_order)
+
+
+def _job_order(jobs: list, states: dict) -> list:
+    """Orders first, then first touches (an untouched lead needs time for its reply and follow-up before the run
+    ends), then the rest; lead_id order within each group (stable sort)."""
+    return sorted(jobs, key=lambda j: (not j[1], states[j[0]][1].touches > 0))
 
 
 # design satis-sonrasi: one confirmation, then one one-turn welcome call and its written follow-up per won lead

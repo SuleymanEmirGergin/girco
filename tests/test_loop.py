@@ -898,3 +898,10 @@ async def test_orders_go_before_other_actions_in_a_tick(env, monkeypatch):
     await loop.tick(ctx)
     kinds = [w[0] for w in port.writes if w[0] in ("confirm", "quote", "send")]
     assert kinds[0] == "confirm" and "quote" in kinds  # the order first, the other leads still acted on
+
+
+def test_job_order_orders_then_first_touches_then_the_rest():
+    st = lambda t: (None, SimpleNamespace(touches=t))  # noqa: E731
+    states = {"A": st(2), "B": st(0), "C": st(1), "D": st(0)}
+    jobs = [("A", False, 1), ("B", False, 2), ("C", True, 3), ("D", False, 4)]
+    assert [j[0] for j in loop._job_order(jobs, states)] == ["C", "B", "D", "A"]
