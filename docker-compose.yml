@@ -63,6 +63,8 @@ services:
       TRUST_NUDGE: ${TRUST_NUDGE:-false}
       BUDGET_WINBACK: ${BUDGET_WINBACK:-false}
       BILINGUAL_MODE: ${BILINGUAL_MODE:-false}
+      CHANNEL_OPTOUT: ${CHANNEL_OPTOUT:-false}
+      POST_SALE: ${POST_SALE:-false}
       KILL_FILE: /app/control/KILL
     volumes:
       - control:/app/control

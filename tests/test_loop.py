@@ -683,7 +683,7 @@ async def test_a_booking_seen_on_a_later_refresh_closes_the_lead(env):
     assert rows(env.conn, "select status from leads") == [("won",)]
 
 
-FLAGS = ("LEAD_MEMORY", "CRM_FIELDS", "CALL_HANDOFF", "MATCHMAKING", "VOICE_ROTATION")
+FLAGS = ("LEAD_MEMORY", "CRM_FIELDS", "CALL_HANDOFF", "MATCHMAKING", "VOICE_ROTATION", "POST_SALE")
 
 
 def flags(ctx, *on):

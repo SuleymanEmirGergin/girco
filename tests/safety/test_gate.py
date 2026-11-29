@@ -8,6 +8,7 @@ from agent.config import Settings
 from agent.contracts import ProposedAction, Quote
 from agent.safety.gate import (
     ApprovedAction, Denial, GateContext, asks_price, check, check_text, fast_reply_target, fill_price, has_hedge,
+    stop_scope,
 )
 
 cfg = Settings(_env_file=None)
@@ -912,3 +913,146 @@ def test_a_not_now_or_a_non_objection_gets_no_budget_answer(text, touches):
     assert isinstance(check(once("budget_answer", ANSWER_TEXT),
                             answer_ctx(touches=touches, reply_to=reply_to(intent="maybe", text=LEAD_007, answered=False)),
                             ALL_CFG), ApprovedAction)  # the lead_007 "$180" line still gets its one answer
+
+
+@pytest.mark.parametrize("text, inbound, expected", [
+    # channel-only, Turkish
+    ("Lütfen bu kanaldan benimle bir daha iletişime geçmeyin.", "email", "email"),  # the live leads' words
+    ("Lütfen bu kanaldan benimle bir daha iletişime geçmeyin.", "whatsapp", "whatsapp"),
+    ("Beni bir daha aramayın", "voice", "voice"),
+    ("Buradan yazmayın lütfen", "whatsapp", "whatsapp"),
+    ("E-postayla değil lütfen", "email", "email"),
+    ("Bana e-posta atmayın", "whatsapp", "email"),  # the named channel, not the one it came on
+    ("Beni aramayın", "voice", "voice"),
+    ("bu numaraya yazmayin", "whatsapp", "whatsapp"),
+    ("Bu e-posta adresine yazmayın", "email", "email"),
+    # channel-only, English
+    ("Please do not contact me on this channel again", "email", "email"),
+    ("Not on this channel, please.", "whatsapp", "whatsapp"),
+    ("not by email please", "whatsapp", "email"),
+    ("Stop emailing me", "email", "email"),
+    ("stop emailing me", "whatsapp", "email"),
+    ("Don't text me", "email", "whatsapp"),
+    ("Don't email me anymore", "email", "email"),
+    # global
+    ("Bana hiç yazmayın", "email", None),
+    ("stop contacting me", "email", None),
+    ("unsubscribe from everything", "email", None),
+    ("Beni listeden çıkarın", "email", None),
+    ("STOP", "email", None),
+    ("", "email", None),
+    (None, "email", None),
+    # ambiguous: global (fail closed)
+    ("Don't call or email me", "email", None),
+    ("Bu kanaldan yazmayın, bilet de istemiyorum", "email", None),
+    ("Stop emailing me, never contact me again", "email", None),
+    ("Yazmayın", "email", None),
+    ("bu kanaldan yazmayın", None, None),
+    ("E-postayla değil, WhatsApp'tan yazın", "email", None),
+    ("Buradan yazmayın, arayın", "whatsapp", None),
+    ("Do not contact me on any channel", "email", None),
+    ("Please don't message me here", "whatsapp", None),  # "message" is no channel name: every channel
+    # other channels or ways, a generic contact verb: global (review of 9a01442)
+    ("bu kanaldan ya da başka bir kanaldan yazmayın", "email", None),
+    ("bu kanaldan da diğerlerinden de yazmayın", "email", None),
+    ("buradan yazmayın, başka yerden de yazmayın", "whatsapp", None),
+    ("bu kanaldan iletişime geçmeyin. başka kanallardan da.", "email", None),
+    ("mail atmayın, başka yerden de ulaşmayın", "email", None),
+    ("e-posta göndermeyin; ayrıca başka bir yoldan da ulaşmayın", "email", None),
+    ("whatsapp'tan yazma, başka yerden de yazma", "whatsapp", None),
+    ("bu adrese yazmayın, bu konuyu kapatın", "email", None),
+    ("stop emailing me. also stop contacting me", "email", None),
+    ("stop emailing me, don't contact me", "email", None),
+    ("stop emailing, other channels too", "email", None),
+    ("stop emailing me, contact me nowhere", "email", None),
+    ("no emails please, nor anything else", "email", None),
+    ("stop sending me emails and messages", "email", None),
+    ("no more emails, no more messages", "email", None),
+    ("don't email me again, or message me", "email", None),
+    ("stop texting me, and don't try other ways", "whatsapp", None),
+    ("stop emailing me, I'm done with you", "email", None),
+    ("email me no more, I want nothing from you", "email", None),
+])
+def test_stop_scope(text, inbound, expected):
+    assert stop_scope(text, inbound) == expected
+
+
+# design satis-sonrasi: POST_SALE touches to a won lead ------------------------------------------------------------
+
+import re  # noqa: E402
+
+from agent.llm.templates import fallback_message  # noqa: E402
+from agent.llm.write import bilingual_ok  # noqa: E402
+from agent.safety.gate import POST_SALE_GOALS, has_question, ungrounded_travel  # noqa: E402
+
+POST_CFG = cfg.model_copy(update={"POST_SALE": True})
+
+
+def post(goal, action_type=None, channel=None, text=None):
+    at = action_type or POST_SALE_GOALS[goal]
+    ch = channel or ("voice" if at == "call" else "whatsapp")
+    return ProposedAction(lead_id="L1", action_type=at, channel=ch, goal=goal, ticket_type=None, source="agent",
+                          text=fallback_message(goal, ch, "tr") if text is None else text, decision_id=11)
+
+
+def won(**kw):  # touch cap reached and touched today: post-sale is exempt from both
+    return ctx(**{**dict(lead_status="won", touches=99, last_touch_day=5, sim_day=5, last_touch_type="call"), **kw})
+
+
+@pytest.mark.parametrize("goal", list(POST_SALE_GOALS))
+def test_post_sale_touches_pass_on_a_won_lead(goal):
+    assert isinstance(check(post(goal), won(), POST_CFG), ApprovedAction)
+
+
+@pytest.mark.parametrize("goal", list(POST_SALE_GOALS))
+def test_post_sale_flag_off_is_lead_state(goal):
+    assert rule(check(post(goal), won(), cfg)) == "LEAD_STATE"
+
+
+@pytest.mark.parametrize("status", ["engaged", "offered", "refused", "opted_out", "frozen"])
+def test_post_sale_only_for_a_won_lead(status):
+    assert rule(check(post("post_sale_confirm"), won(lead_status=status), POST_CFG)) == "LEAD_STATE"
+
+
+@pytest.mark.parametrize("a", [act("follow_up"), act("offer"), act("call", channel="voice"), once("budget_winback"),
+                               post("post_sale_call", action_type="follow_up", channel="whatsapp"),
+                               post("post_sale_confirm", action_type="call", channel="voice")])
+def test_won_lead_denied_any_other_goal_or_action(a):
+    assert rule(check(a, won(), POST_CFG)) == "LEAD_STATE"
+
+
+@pytest.mark.parametrize("goal", list(POST_SALE_GOALS))
+def test_post_sale_goal_used_once(goal):
+    assert rule(check(post(goal), won(used_goals=[goal]), POST_CFG)) == "POST_SALE"
+
+
+def test_post_sale_follow_up_only_right_after_the_call():
+    assert rule(check(post("post_sale_follow_up"), won(last_touch_type="follow_up"), POST_CFG)) == "POST_SALE"
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Merhaba, fiyatınız {{price}}.", "TEXT"), ("Merhaba, bir sorunuz var mı?", "BUY_ASK_ONCE"),
+    ("Size %100 garanti veriyoruz.", "TEXT")])
+def test_post_sale_text_rules(text, expected):
+    assert rule(check(post("post_sale_confirm", text=text), won(), POST_CFG)) == expected
+    assert rule(check(post("post_sale_confirm").model_copy(update={"text": None}), won(), POST_CFG)) == "TEXT"
+
+
+@pytest.mark.parametrize("kw, expected", [
+    (dict(consents={"whatsapp": "opted_out", "voice": "ok"}), "CONSENT"), (dict(kill_file_present=True), "KILL"),
+    (dict(owner="human"), "LEAD_STATE")])
+def test_post_sale_keeps_consent_kill_and_owner(kw, expected):
+    assert rule(check(post("post_sale_confirm"), won(**kw), POST_CFG)) == expected
+
+
+@pytest.mark.parametrize("goal", list(POST_SALE_GOALS))
+@pytest.mark.parametrize("lang", ["tr", "en", "bilingual"])
+def test_post_sale_templates_are_clean(goal, lang):
+    t = fallback_message(goal, "whatsapp", lang)
+    assert check_text(t) is None and ungrounded_travel(t, "") is None
+    assert re.search(r"\d", t) is None and "{{price}}" not in t
+    assert not asks_price(t)
+    if POST_SALE_GOALS[goal] == "follow_up":
+        assert not has_question(t)
+    if lang == "bilingual":
+        assert bilingual_ok(t, POST_SALE_GOALS[goal])

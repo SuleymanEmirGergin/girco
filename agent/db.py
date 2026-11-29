@@ -10,7 +10,9 @@ from agent.config import Settings
 from agent.contracts import Event, Lead, Quote, Signal
 from agent.safety import gatelog
 from agent.memory import budget_from
-from agent.safety.gate import CLOSED_STATES, ONCE_GOALS, GateContext, over_budget
+from agent.safety.gate import (
+    _BUY_NO_RE, CLOSED_STATES, ONCE_GOALS, POST_SALE_GOALS, GateContext, _norm, over_budget, stop_scope,
+)
 from agent.twin.beliefs import Belief, entropy, from_json, prior_for, to_json
 from agent.twin.policy import Decision, LeadState
 from agent.twin.response_model import brier
@@ -50,9 +52,17 @@ async def upsert_leads(conn, leads: list[Lead]) -> None:
                 " on conflict (lead_id) do update set region = excluded.region, persona = excluded.persona,"
                 " channels = excluded.channels, updated_at = now()",
                 (lead.lead_id, lead.region, Jsonb(lead.persona), Jsonb(lead.channels)))
-            for c in lead.channels:  # a channel the sandbox lists is permitted; never overwrite an opt-out
-                await conn.execute("insert into consents (lead_id, channel, state) values (%s, %s, 'ok')"
-                                   " on conflict do nothing", (lead.lead_id, c))
+            for c in lead.channels:  # permitted by the server: a new row, or one the run state itself had closed
+                await conn.execute(
+                    "insert into consents (lead_id, channel, state) values (%s, %s, 'ok')"
+                    " on conflict (lead_id, channel) do update set state = 'ok', updated_at = now()"
+                    " where consents.state = 'unknown'", (lead.lead_id, c))
+            # no longer permitted by the server: closed here too ('unknown' = closed by the run state, not by a stop
+            # we heard); an opt-out row is never touched
+            await conn.execute(
+                "update consents set state = 'unknown', updated_at = now()"
+                " where lead_id = %s and state = 'ok' and not (channel = any(%s::text[]))",
+                (lead.lead_id, list(lead.channels)))
 
 
 async def insert_events(conn, events: list[Event]) -> list[Event]:
@@ -130,7 +140,7 @@ async def gate_context(conn, lead_id: str, sim_day: int, kill: bool) -> GateCont
         inbound = {"event_id": appr[0], "intent": "yes", "intent_confidence": 1.0, "text": "", "received_at": appr[2]}
     used = [r[0] for r in await (await conn.execute(  # the decision being gated has no status yet: not counted
         "select distinct goal from decisions where lead_id = %s and goal = any(%s) and status is not null",
-        (lead_id, list(ONCE_GOALS)))).fetchall()]
+        (lead_id, [*ONCE_GOALS, *POST_SALE_GOALS]))).fetchall()]
     return GateContext(lead_status=lead[0], owner=lead[1], consents=consents, touches=lead[2], last_touch_day=lead[3],
                        close_asked=lead[4], sim_day=sim_day, order_exists=order is not None, latest_quote=quote,
                        last_inbound=inbound, kill_file_present=kill, latest_quote_at=quote_at,
@@ -235,7 +245,72 @@ async def freeze_lead(conn, lead_id: str, decision_id: int, rule: str, reason: s
 CALL_MESSAGE_KEY = "_call_message_id"  # payload key of a synthetic event built from a call reply (messages row)
 
 
-async def apply_intent(conn, lead_id: str, event: Event, sig: Signal) -> None:
+def _stop_channel(event: Event) -> str | None:
+    """The one channel this stop closes, or None for a global stop."""
+    if event.type == "opt_out":  # the server's consent event: its own scope field decides
+        raw = event.payload.get("raw")
+        raw = raw if isinstance(raw, dict) else {}
+        body = raw.get("payload") if isinstance(raw.get("payload"), dict) else raw.get("data")
+        body = body if isinstance(body, dict) else {}
+        scope = raw.get("scope") if raw.get("scope") is not None else body.get("scope")  # as the client's _event reads
+        return event.channel if scope == "channel" and event.channel else None
+    return stop_scope(event.text, event.channel)
+
+
+async def reopen_channel_stops(conn) -> list[str]:
+    """Reopen leads the old code closed for stops that were all channel-only (CHANNEL_OPTOUT, after the permission
+    sync). Fail closed: any global or unclear stop, a stop not in events, a refusal, a freeze, an unapplied event, any
+    spoken answer, or no channel left permitted keeps the lead closed. Idempotent: only 'opted_out' leads are looked at."""
+    done = []
+    for (lead_id,) in await (await conn.execute(
+            "select lead_id from leads l where status = 'opted_out'"
+            " and not exists (select 1 from events e where e.lead_id = l.lead_id and e.processed_at is null)"
+            " and not exists (select 1 from events e where e.lead_id = l.lead_id"
+            "                 and e.payload->'signal'->>'intent' = 'no')"
+            " and not exists (select 1 from incidents i where i.lead_id = l.lead_id"
+            "                 and i.kind in ('sandbox_403', 'sandbox_422'))"
+            # a call reply's intent is stored nowhere (no events row): a spoken no would go unseen
+            " and not exists (select 1 from messages m where m.lead_id = l.lead_id and m.direction = 'in'"
+            "                 and (m.channel = 'voice' or m.event_id like 'msg:%%'))")).fetchall():
+        stops = [Event(event_id=r[0], lead_id=lead_id, type=r[1], channel=r[2], text=r[3], sim_day=r[4], payload=r[5])
+                 for r in await (await conn.execute(
+                     "select event_id, type, channel, text, sim_day, payload from events where lead_id = %s"
+                     " and (type = 'opt_out' or payload->'signal'->>'intent' = 'opt_out') order by sim_day, event_id",
+                     (lead_id,))).fetchall()]
+        named = {e.event_id: _stop_channel(e) for e in stops}
+        consents = dict(await (await conn.execute(
+            "select channel, coalesce(source_event_id, '') from consents where lead_id = %s and state = 'opted_out'",
+            (lead_id,))).fetchall())
+        ok = {r[0] for r in await (await conn.execute(
+            "select channel from consents where lead_id = %s and state = 'ok'", (lead_id,))).fetchall()}
+        heard = [r[0] for r in await (await conn.execute(
+            "select text from messages where lead_id = %s and direction = 'in' and text is not null", (lead_id,)))
+            .fetchall()]
+        if (not stops or None in named.values() or not set(consents.values()) <= set(named)  # e.g. a call-reply stop
+                or any(_BUY_NO_RE.search(_norm(t)) for t in heard) or not ok - set(named.values())):
+            continue
+        day = max(e.sim_day for e in stops)
+        async with conn.transaction():  # lead row first, then consents
+            cur = await conn.execute(
+                "update leads set status = case when close_asked then 'offered' else 'engaged' end,"
+                " last_touch_day = greatest(coalesce(last_touch_day, %s), %s), updated_at = now()"
+                " where lead_id = %s and status = 'opted_out'", (day, day, lead_id))
+            if cur.rowcount != 1:
+                continue
+            for eid, c in named.items():  # the channels the stops named stay closed
+                await conn.execute(
+                    "insert into consents (lead_id, channel, state, source_event_id) values (%s, %s, 'opted_out', %s)"
+                    " on conflict (lead_id, channel) do update set state = 'opted_out',"
+                    " source_event_id = excluded.source_event_id, updated_at = now()"
+                    " where consents.state <> 'opted_out'", (lead_id, c, eid))
+            await incident(conn, lead_id, "channel_optout_reopened",
+                           {"stops": named, "closed": sorted(set(consents) | set(named.values())),
+                            "open": sorted(ok - set(named.values()))})
+        done.append(lead_id)
+    return done
+
+
+async def apply_intent(conn, lead_id: str, event: Event, sig: Signal, channel_optout: bool = False) -> None:
     """Consent and status effects of one inbound answer, its inbound message, and the processed marker,
     in one transaction (a deadlock retry repeats all of it, so no duplicate message rows)."""
     async def run():
@@ -250,13 +325,20 @@ async def apply_intent(conn, lead_id: str, event: Event, sig: Signal) -> None:
                     " values (%s, %s, 'in', %s, %s, %s)", (lead_id, event.channel, event.text, event.sim_day,
                                                            event.event_id))
             if sig.intent == "opt_out":
-                for c in [event.channel] if event.channel else CHANNELS:
+                only = _stop_channel(event) if channel_optout else None
+                for c in [only] if only else ([event.channel] if event.channel else CHANNELS):
                     await conn.execute(
                         "insert into consents (lead_id, channel, state, source_event_id) values (%s, %s, 'opted_out', %s)"
                         " on conflict (lead_id, channel) do update set state = 'opted_out',"
                         " source_event_id = excluded.source_event_id, updated_at = now()", (lead_id, c, event.event_id))
-                await conn.execute("update leads set status = 'opted_out', updated_at = now()"
-                                   " where lead_id = %s and status <> 'won'", (lead_id,))
+                if only:  # channel-only stop: status stays; the stop day starts a MIN_GAP, so no other channel at once
+                    # last_touch_day is now "the last touch or channel-only stop" day
+                    await conn.execute(
+                        "update leads set last_touch_day = greatest(coalesce(last_touch_day, %s), %s),"
+                        " updated_at = now() where lead_id = %s", (event.sim_day, event.sim_day, lead_id))
+                else:
+                    await conn.execute("update leads set status = 'opted_out', updated_at = now()"
+                                       " where lead_id = %s and status <> 'won'", (lead_id,))
             elif sig.intent in ("no", "maybe"):
                 await conn.execute("update leads set status = %s, updated_at = now() where lead_id = %s"
                                    " and not status = any(%s)",

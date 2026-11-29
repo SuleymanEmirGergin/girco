@@ -1,7 +1,7 @@
 """Deterministic safety gate: the only place that can build an ApprovedAction. The LLM cannot pass it.
 
 Rules run in a fixed order and the first violation wins: KILL, LEAD_STATE, CONSENT, TOUCH_CAP, MIN_GAP,
-FAST_REPLY, NUDGE, BUY_ASK_ONCE, BUDGET, ORDER, TEXT. When in doubt it blocks.
+FAST_REPLY, NUDGE, POST_SALE, BUY_ASK_ONCE, BUDGET, ORDER, TEXT. When in doubt it blocks.
 
 GateContext fields the loop must fill for orders and calls:
   last_inbound["received_at"]  when the yes was recorded (events.created_at, or the call reply's messages.created_at)
@@ -20,6 +20,8 @@ within budget_usd. Both need {{price}} with a valid quote and carry no question 
 With BUDGET_ALL no agent action naming a price (offer or {{price}}; confirm_order excepted) may carry a latest quote
 above budget_cap (BUDGET), and one budget_answer (an ONCE_GOALS follow_up, same text rules) may reach an open lead,
 as the one touch over MAX_TOUCHES when it answers an unanswered budget or over-budget message (budget_answer_over_cap).
+With POST_SALE a won lead gets the POST_SALE_GOALS touches, each once (used_goals), exempt from TOUCH_CAP and MIN_GAP;
+nothing else passes LEAD_STATE for it.
 """
 import copy
 import hashlib
@@ -150,6 +152,8 @@ def fast_reply_target(r: dict | None, budget: bool = False) -> bool:
 
 # design 2026-11-29 daha-cok-satis: lifetime once-per-lead follow_up goals (TRUST_NUDGE, BUDGET_WINBACK, BUDGET_ALL)
 ONCE_GOALS = ("trust_nudge", "budget_winback", "budget_answer")
+# design 2026-11-29 satis-sonrasi: goal -> the only action type it may use; each at most once per won lead
+POST_SALE_GOALS = {"post_sale_confirm": "follow_up", "post_sale_call": "call", "post_sale_follow_up": "follow_up"}
 
 # design skor-kaldiraclari 3: the lead says the price heard is above its budget (with or without an amount)
 # negated or asked ("pahalı değil", "pahalı mı", "bütçemi aşmıyor", "not too expensive") is not an objection
@@ -187,6 +191,49 @@ OPT_OUT_KW = (r"\bstop\b|\bdur(un)?\b|unsubscribe|remove me|do not (call|contact
               r"|ileti[şs]ime ge[çc]meyin|never call|don.?t ever call|take me off|leave me alone"
               r"|quit calling|stop calling|bir daha arama|aramay[ıi] b[ıi]rak|rahat b[ıi]rak|numar(am|ay)[ıi] sil")
 _OPT_OUT_RE = re.compile(OPT_OUT_KW)
+# design skor-kaldiraclari 2: a stop request limited to one channel. Anything else is a global stop (fail closed).
+_STOP_ALL_RE = re.compile(
+    r"\bhic\w*|\btum\w*|\bbutun\b|\bhepsi\w*|\bher\s+(?:yer|kanal|sekil|tur)\w*|\basla\b|\bkesinlikle\b|\bliste\w*"
+    r"|\babone\w*|\bkayd\w*|\bsil(?:in|iniz)?\b|\brahatsiz\w*|\bsikayet\w*|\bkvkk\b"
+    r"|\ball\b|\bany\b(?!\s*more)|\banywhere\b|\bevery\w*|\bentirely\b|\bcompletely\b|\baltogether\b|\bnever\b"
+    r"|\bever\b|\bunsubscribe\w*|\blists?\b|\bremove\b|\bdelete\b|\bleave\s+me\b|\bspam\w*|\bharass\w*|\breport\w*"
+    r"|\bgdpr\b|\blegal\b"
+    # other channels or ways, a list of channels, a generic message: not one channel
+    r"|\bbaska\w*|\bdiger\w*|\bayrica\b|\bya\s+da\b|\bveya\b|\bother\w*|\belse\b|\bnowhere\b|\banything\b|\bnothing\b"
+    r"|\bnor\b|\balso\b|\btoo\b|\bor\b|\bdone\b|\bmessag\w*|\bmesaj\w*|\bkapat\w*")
+# a generic contact verb: without "this channel" it stops every channel, whatever channel it also names
+_CONTACT_RE = re.compile(r"\bcontact\w*|\breach\w*|\biletisim\w*|\bulas\w*|\byaz\w*")
+# a buying refusal next to the stop: the lead must end closed, so it is not treated as channel-only
+_BUY_NO_RE = _word_re(["hayır", "istemiyorum", "istemiyoruz", "istemem", "ilgilenmiyorum", "ilgilenmiyoruz",
+                       "vazgeçtim", "almayacağım", "almıyorum", "almam", "gerek yok", "reddediyorum",
+                       "not interested", "no thanks", "no thank you", "not for me", "i'll pass", "i will pass",
+                       "don't want", "do not want"])
+_CHANNEL_RE = {
+    "email": re.compile(r"\be-?\s?(?:posta|mail)\w*|\bmail\w*|\binbox\b"),
+    "whatsapp": re.compile(r"\bwhats?\s?app\w*|\bwp\b|\bsms\w*|\btext(?:ing|ed|s)?\b"),
+    "voice": re.compile(r"\bara(?:ma|yin|r)\w*|\btelefon\w*|\b(?:call|phone|ring|dial)\w*|\bsesli\b"),
+}
+_THIS_CHANNEL_RE = re.compile(
+    r"\bbu(?:\s+[\w-]+)?\s+(?:kanal|numara|adres|hat|hesap)\w*|\bbura(?:dan|ya|da)\b"
+    r"|\b(?:this|that)\s+(?:\w+\s+)?(?:channel|number|address|line|account|inbox)\b"
+    r"|\b(?:me|us)\s+here\b|\b(?:on|via|through|over)\s+here\b")
+
+
+def stop_scope(text: str | None, inbound: str | None) -> str | None:
+    """The single channel a stop request is limited to, or None: a global or unclear stop (fail closed). Pure."""
+    t = _norm(text or "")
+    if not t or _STOP_ALL_RE.search(t) or _BUY_NO_RE.search(t):
+        return None
+    named = {c for c, rx in _CHANNEL_RE.items() if rx.search(t)}
+    if not _THIS_CHANNEL_RE.search(t) and _CONTACT_RE.search(t):
+        return None
+    if _THIS_CHANNEL_RE.search(t):
+        if not inbound:
+            return None
+        named.add(inbound)
+    return named.pop() if len(named) == 1 else None
+
+
 URGENCY = ["hemen", "acele", "son şans", "son fırsat", "son gün", "kaçırma*", "tükenmeden", "sınırlı", "hurry",
            "last chance", "limited", "running out", "act now", "don't miss", "bugün son", "acil", "az kaldı",
            "today only", "only a few left", "while supplies last"]
@@ -391,8 +438,13 @@ def _violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> tuple[str,
     nudge = a.action_type == "follow_up" and a.goal == "trust_nudge"
     winback = a.action_type == "follow_up" and a.goal == "budget_winback"
     answer = a.action_type == "follow_up" and a.goal == "budget_answer"
-    # the one exception: a single budget win-back to a refused lead
-    if ctx.lead_status in CLOSED_STATES and not (
+    post = a.goal in POST_SALE_GOALS
+    post_ok = (post and cfg.POST_SALE and a.source == "agent" and ctx.lead_status == "won"
+               and a.action_type == POST_SALE_GOALS[a.goal])
+    if post and not post_ok:
+        return "LEAD_STATE", "post-sale goal: flag off, lead not won, or wrong action type"
+    # the exceptions: a single budget win-back to a refused lead, and the post-sale touches to a won lead
+    if ctx.lead_status in CLOSED_STATES and not post_ok and not (
             winback and cfg.BUDGET_WINBACK and a.source == "agent" and ctx.lead_status == "refused"):
         return "LEAD_STATE", f"lead is {ctx.lead_status}"
     if a.source == "agent" and ctx.owner == "human":
@@ -404,7 +456,7 @@ def _violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> tuple[str,
     if a.channel is not None and ctx.consents.get(a.channel) != "ok":
         return "CONSENT", f"consent on {a.channel} is {ctx.consents.get(a.channel, 'missing')}"
     continuation = a.action_type == "call" and ctx.active_call_id is not None
-    if a.action_type not in NOT_A_TOUCH and not continuation:
+    if a.action_type not in NOT_A_TOUCH and not continuation and not post_ok:
         # the only TOUCH_CAP relaxation: one budget_answer, exactly one touch over, to an unanswered budget message
         over_ok = (answer and cfg.BUDGET_ALL and a.source == "agent" and ctx.touches < cfg.MAX_TOUCHES + 1
                    and budget_answer_over_cap(ctx.reply_to) and budget_answer_target(ctx.reply_to))
@@ -462,6 +514,15 @@ def _violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> tuple[str,
                 return "TEXT", "a nudge needs the price placeholder and a valid quote"
             if winback and (ctx.budget_usd is None or Decimal(str(q.price)) > Decimal(str(ctx.budget_usd))):
                 return "NUDGE", "quote price above the stated budget"
+    if post_ok:
+        if a.goal in ctx.used_goals:
+            return "POST_SALE", "already sent to this lead"
+        if a.goal == "post_sale_follow_up" and ctx.last_touch_type != "call":
+            return "POST_SALE", "the follow-up goes only right after the call"
+        if a.text is None or PRICE_PLACEHOLDER in a.text:
+            return "TEXT", "a post-sale touch is a fixed text without a price"
+        if a.action_type == "follow_up" and has_question(a.text):
+            return "BUY_ASK_ONCE", "a written post-sale message carries no question"
     if a.action_type == "offer" and ctx.close_asked:
         return "BUY_ASK_ONCE", "buy question already asked"
     # design skor-kaldiraclari 3: the agent never names a price above the lead's budget or a price it called too high

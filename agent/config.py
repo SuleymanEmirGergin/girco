@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     BUDGET_WINBACK: bool = False  # design 2026-11-29 daha-cok-satis
     BILINGUAL_MODE: bool = False  # design 2026-11-29 skor-kaldiraclari
     BUDGET_ALL: bool = False  # design 2026-11-29 skor-kaldiraclari 3 (min)
+    CHANNEL_OPTOUT: bool = False  # design 2026-11-29 skor-kaldiraclari 2
+    POST_SALE: bool = False  # design 2026-11-29 satis-sonrasi
 
 
 @lru_cache
