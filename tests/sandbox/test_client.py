@@ -176,6 +176,56 @@ async def test_list_leads_joins_run_state_permissions(sb):
         ("lead_001", "US", ["voice", "email"]), ("lead_002", "EU", []), ("lead_003", "other", [])]
     assert leads[0].persona["lang"] == "tr" and leads[0].persona["city"] == "Austin"
     assert leads[0].persona["interested_tier"] == "pass_founder"
+    assert all("has_order" not in x.persona for x in leads)  # no orders key in the state: unknown
+
+
+def leads_with_state(orders):
+    respx.get(f"{BASE}/leads").mock(return_value=httpx.Response(200, json={
+        "data": [{"id": "lead_001"}, {"id": "lead_002"}], "next_cursor": None, "has_more": False}))
+    respx.get(f"{BASE}/me").mock(return_value=httpx.Response(200, json={"team_id": "t", "run_id": "run_1"}))
+    respx.get(f"{BASE}/runs/run_1/state").mock(return_value=httpx.Response(200, json={
+        "leads": [{"lead_id": "lead_001"}, {"lead_id": "lead_002"}], "orders": orders}))
+
+
+@respx.mock
+async def test_list_leads_marks_has_order_from_the_run_state_orders(sb):
+    leads_with_state({"items": [{"order_id": "o1", "lead_id": "lead_001", "state": "cancelled"}], "truncated": False})
+    leads = await sb.list_leads()
+    assert [x.persona["has_order"] for x in leads] == [True, False]
+
+
+@respx.mock
+async def test_list_leads_reads_truncated_orders_from_the_orders_list(sb):
+    leads_with_state({"items": [], "truncated": True})
+    route = respx.get(f"{BASE}/orders").mock(return_value=httpx.Response(200, json={
+        "data": [{"order_id": "o2", "lead_id": "lead_002"}], "next_cursor": None, "has_more": False}))
+    leads = await sb.list_leads()
+    assert route.called and [x.persona["has_order"] for x in leads] == [False, True]
+
+
+@respx.mock
+@pytest.mark.parametrize("orders", [None, [], {"truncated": False}, {"items": [{"order_id": "o1"}]}])
+async def test_list_leads_without_a_readable_order_list_leaves_has_order_unknown(sb, orders):
+    leads_with_state(orders)
+    assert all("has_order" not in x.persona for x in await sb.list_leads())
+
+
+@respx.mock
+async def test_list_leads_survives_a_failing_orders_read(sb):
+    leads_with_state({"items": [], "truncated": True})
+    respx.get(f"{BASE}/orders").mock(return_value=httpx.Response(500, json={"error": {"code": "X"}}))
+    leads = await sb.list_leads()
+    assert len(leads) == 2 and all("has_order" not in x.persona for x in leads)
+
+
+@respx.mock
+async def test_an_order_list_cut_at_max_pages_leaves_has_order_unknown(sb, monkeypatch):
+    monkeypatch.setattr(mod, "MAX_PAGES", 1)
+    leads_with_state({"items": [], "truncated": True})
+    respx.get(f"{BASE}/orders").mock(return_value=httpx.Response(200, json={
+        "data": [{"order_id": "o2", "lead_id": "lead_002"}], "next_cursor": "n", "has_more": True}))
+    assert all("has_order" not in x.persona for x in await sb.list_leads())
+    assert await sb.list_orders() == [{"order_id": "o2", "lead_id": "lead_002"}]  # other callers: unchanged
 
 
 @respx.mock

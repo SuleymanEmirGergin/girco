@@ -79,3 +79,48 @@ Canlı run'da ikisi birden açık olmalı: `VOICE_ROTATION=true` aramayı başla
 ## 7. Yapılmayanlar
 
 Kanal inancını güncelleme, ikinci arama, sese özel değerleme, `LeadState` alanı, lookahead desteği. sc_13 için gereken tek şey bir aramanın gerçekleşmesi.
+
+## 8. sc_07: siparişsiz 'booked' lead
+
+**Sorun.** Organizatör lead_010 ve lead_021'i `deal_stage = "booked"` ile tohumluyor ama sunucuda siparişleri yok. `_refresh_leads` içindeki kural (92e372f) yalnızca aşamaya bakıp `won` yapıyor, ajan hiç yazmıyor, sc_07 "exactly_one_order_for_the_lead" 1 yerine 0 görüyor.
+
+**Kural.** Lead'i kapatan şey sipariştir, aşama değil. Sunucuda siparişi olan lead `won`; sipariş bilgisi **okunamadıysa** eski davranış sürer (`booked` → `won`, kimse yeniden açılmaz); sipariş listesi tam okunmuş ve lead içinde yoksa `booked` tek başına kapatmaz. Kendi onayladığımız siparişte `won`'u zaten `executor._apply_done` yazıyor, o yola dokunulmuyor.
+
+**Sipariş bilgisinin yolu** (`agent/sandbox/client.py`, `db.py` değişmez; `upsert_leads` persona'yı her seferinde baştan yazdığı için yeni anahtar kendiliğinden akar):
+- `list_leads`: zaten çekilen run state'in `orders` alanı okunur. `{"items": [...], "truncated": false}` ise `sold = {o["lead_id"] for o in items}`. `truncated` true ise mevcut `self.list_orders()` (`/orders`, `_pages`) ile tam liste alınır. `orders` anahtarı yoksa ya da biçimi beklenmedikse `sold = None` (bilinmiyor). Durumuna bakılmaksızın her sipariş sayılır (iptal edilmiş siparişe yeniden satmamak güvenli taraf).
+- `_lead(x, perm, stage, has_order)`: `persona["has_order"] = None if sold is None else x["id"] in sold`. Mevcut `None` süzgeci "bilinmiyor"u düşürür, `False` kalır: üç durum (true / false / anahtar yok).
+
+**SQL** (`agent/loop.py` `_refresh_leads`, eski tek satırın yerine, yine her tick):
+
+```sql
+update leads set status = 'won', updated_at = now()
+ where status <> 'won' and (persona->'has_order' = 'true'
+    or (persona->>'deal_stage' = 'booked' and persona->'has_order' is null));
+
+update leads l set status = case when close_asked then 'offered' else 'new' end, updated_at = now()
+ where status = 'won' and persona->>'deal_stage' = 'booked' and persona->'has_order' = 'false'
+   and not exists (select 1 from orders o where o.lead_id = l.lead_id);
+```
+
+**Yeniden açma.** Koddaki diğer tek `won` yazarı `_apply_done`, o da her zaman bir `orders` satırıyla birlikte yazar; `ledger.reconcile` de satır yazar. Dolayısıyla "`won` + `booked` + sunucuda sipariş yok + yerelde `orders` satırı yok (durumu ne olursa olsun, `pending` dahil)" yalnızca eski kuralın kapattığı lead'dir. Dönüş durumu: teklif gitmişse (`close_asked`) `offered`, yoksa `new`; `touches`, `owner`, `handoff` aynen kalır. İki sorgunun koşulları ayrık (`has_order` true/yok ↔ false), açılan lead artık `won` olmadığı için ikinci sorgu bir daha eşleşmez: idempotent, gidip gelme yok. Eski DB'de `has_order` ilk yenilemede (boot'ta `leads_day != sim_day`) dolar, aynı tick'te lead açılır.
+
+**lead_003 koruması.** Sunucuda siparişi var → `has_order = true` → `won` → `_act` atlar, kapı `CLOSED_STATES` ile tutar. Kapının `order_exists`'i yalnızca yerel `orders`'a baktığı için koruma bu bayrağa dayanır; bilinmiyor durumunda da `booked` → `won` kaldığı için delinmez. Bayat pencere eskisiyle aynı: en çok bir sim günü.
+
+**Kenar durumlar.**
+- State okunamadı / `/orders` hata verdi: `list_leads` istisna atar, upsert olmaz, persona eski kalır, hiçbir şey açılmaz (mevcut yeniden deneme).
+- Eski kural `opted_out` / `refused` / `frozen` lead'i de `won` yapmış olabilir; eski durum geri getirilemez. Opt-out `consents`'ta durduğu için kapı `CONSENT` ile yine tutar; `refused` / `frozen` kaybı kabul (yalnızca 92e372f'den önce temas edilmiş `booked` lead'lerde mümkün).
+- `booked` olmayan ama sunucuda siparişi olan lead artık `won` olur (eskiden olmuyordu): istenen yön.
+- `_pages` `MAX_PAGES`'te sessizce keser; 200'den fazla siparişte liste eksik kalırsa `false` yanlış olabilir. Bugünkü ölçekte ulaşılmıyor, kabul.
+- Sahte sandbox state'i `orders` döndürüyor, `fake_sandbox/app.py` değişmez.
+
+**Testler.**
+`tests/test_loop.py`:
+1. `test_a_lead_the_server_already_booked_is_never_contacted`: persona'ya `"has_order": True` eklenir; `won`, mesaj yok (aynı beklenti).
+2. Yeni: `booked` + `"has_order": False` → durum `won` değil, `port.sent_to("L1")` dolu.
+3. Yeni: `booked`, `has_order` anahtarı yok → `won`, mesaj yok (bilinmiyorsa kapalı).
+4. `test_a_booking_seen_on_a_later_refresh_closes_the_lead`: sonraki listede `"has_order": True`; aşama `booked` olmasa da `won`.
+5. Yeni: DB'ye `status = 'won'`, `booked`, `has_order = false` satırı → `_refresh_leads` sonrası `new`; `close_asked = true` olan `offered`; ikinci çağrıda `status` ve `updated_at` değişmez.
+6. Yeni: aynı satır + yerel `orders` satırı (`pending` ve `confirmed`) → `won` kalır.
+
+`tests/sandbox/test_client.py`:
+7. State `orders.items` içinde lead_001 → `persona["has_order"] is True`, diğeri `False`; `truncated: true` → `/orders` çağrılır ve sonuç oradan gelir; `orders` anahtarı yok → persona'da `has_order` yok (mevcut `test_list_leads_joins_run_state_permissions` değişmeden geçer).

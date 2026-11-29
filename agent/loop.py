@@ -288,7 +288,16 @@ async def _refresh_leads(ctx: Ctx, conn) -> None:
         ctx.leads_day = ctx.sim_day
         await conn.execute("update events set processed_at = now() where event_id = any(%s)", ([r[0] for r in unlocked],))
     # every tick, not only on a refresh: a DB filled before this rule existed is fixed too (cheap, indexed by status)
-    await conn.execute("update leads set status = 'won' where persona->>'deal_stage' = 'booked' and status <> 'won'")
+    # an order closes a lead, not the stage: booked alone closes only while the order list is unknown
+    await conn.execute(
+        "update leads set status = 'won', updated_at = now() where status <> 'won' and (persona->'has_order' = 'true'"
+        " or (persona->>'deal_stage' = 'booked' and persona->'has_order' is null"
+        " and status not in ('refused', 'opted_out', 'frozen')))")  # unknown order list must not erase a refusal
+    # undo the old stage-only rule: won + booked + no server order + no local order row is only ever its doing
+    await conn.execute(
+        "update leads l set status = case when close_asked then 'offered' else 'new' end, updated_at = now()"
+        " where status = 'won' and persona->>'deal_stage' = 'booked' and persona->'has_order' = 'false'"
+        " and not exists (select 1 from orders o where o.lead_id = l.lead_id)")
 
 
 async def _belief(conn, lead_id: str) -> Belief:

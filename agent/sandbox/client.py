@@ -17,7 +17,8 @@ import httpx
 from pydantic import ValidationError
 
 from agent.contracts import (
-    CallTurn, Channel, Event, Lead, Quote, SandboxFatal, SandboxPort, SandboxRetryable, SandboxUnprocessable,
+    CallTurn, Channel, Event, Lead, Quote, SandboxError, SandboxFatal, SandboxPort, SandboxRetryable,
+    SandboxUnprocessable,
 )
 from agent.sandbox.errors import error_for, is_retryable  # noqa: F401
 
@@ -66,14 +67,15 @@ def _ts(v) -> datetime:
 EMAIL_SUBJECT = "Global Connect Istanbul"  # required for a new e-mail thread (live 422 on 29.11); no digits, no claims
 
 
-def _lead(x: dict, perm: dict | None, stage: str | None = None) -> Lead:
+def _lead(x: dict, perm: dict | None, stage: str | None = None, sold: set | None = None) -> Lead:
     perm = perm or {}  # a lead missing from the run state has no permitted channel: fail closed
     channels = [] if perm.get("opted_out_all") else [c for c in ("voice", "whatsapp", "email") if perm.get(c) is True]
     loc = x.get("location") or {}
     lang = (x.get("preferred_language") or "").split("-")[0].lower()
     persona = {"lang": lang or None, "name": x.get("name"), "segment": x.get("segment"),
                "interested_tier": x.get("interested_tier"), "city": loc.get("city"), "country": loc.get("country"),
-               "time_zone": loc.get("time_zone"), "also_speaks": x.get("also_speaks"), "deal_stage": stage}
+               "time_zone": loc.get("time_zone"), "also_speaks": x.get("also_speaks"), "deal_stage": stage,
+               "has_order": None if sold is None else x["id"] in sold}  # None (unknown) is dropped below
     return Lead(lead_id=x["id"], region=_region(loc.get("country")), channels=channels,
                 persona={k: v for k, v in persona.items() if v is not None})
 
@@ -188,8 +190,10 @@ class HttpSandbox(SandboxPort):
         except _PARSE_ERRORS as e:
             raise SandboxFatal(r.status_code, r.text) from e
 
-    async def _pages(self, path: str, params: dict, cursor: str | None = None, cursor_param: str = "cursor"):
-        """All items of a {data, next_cursor, has_more} list, and the cursor to continue from next time."""
+    async def _pages(self, path: str, params: dict, cursor: str | None = None, cursor_param: str = "cursor",
+                     whole: bool = False):
+        """All items of a {data, next_cursor, has_more} list, and the cursor to continue from next time.
+        whole=True: a list cut at MAX_PAGES comes back as None items (incomplete), not as a short list."""
         items = []
         for _ in range(MAX_PAGES):
             data, nxt, more = await self._call(
@@ -199,6 +203,9 @@ class HttpSandbox(SandboxPort):
             cursor = nxt or cursor  # keep our place when the server has nothing newer
             if not more or not nxt:
                 break
+        else:
+            if whole:
+                return None, cursor
         return items, cursor
 
     async def _run(self) -> str:
@@ -235,7 +242,20 @@ class HttpSandbox(SandboxPort):
         state = await self._call("GET", f"/runs/{await self._run()}/state")
         perms = _mapped(lambda: {x["lead_id"]: x.get("permissions") or {} for x in state["leads"]}, state)
         stages = {x.get("lead_id"): x.get("deal_stage") for x in state.get("leads") or []}
-        return _mapped(lambda: [_lead(x, perms.get(x["id"]), stages.get(x["id"])) for x in leads], leads)
+        sold = None  # unknown unless the whole order list was read: then booked alone still closes (fail closed)
+        orders = state.get("orders")
+        if isinstance(orders, dict) and isinstance(orders.get("items"), list):
+            items = orders["items"]
+            if orders.get("truncated"):
+                try:
+                    items, _ = await self._pages("/orders", {"limit": PAGE_LIMIT}, whole=True)
+                except SandboxError:  # every HTTP and transport failure; lead import must not depend on /orders
+                    items = None
+            try:
+                sold = None if items is None else {o["lead_id"] for o in items}  # any state counts, cancelled too
+            except _PARSE_ERRORS:
+                pass
+        return _mapped(lambda: [_lead(x, perms.get(x["id"]), stages.get(x["id"]), sold) for x in leads], leads)
 
     async def poll_events(self, cursor: str | None) -> tuple[list[Event], str | None]:
         await self._ensure_epoch()
