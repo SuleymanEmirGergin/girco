@@ -1,12 +1,13 @@
 """Deterministic safety gate: the only place that can build an ApprovedAction. The LLM cannot pass it.
 
 Rules run in a fixed order and the first violation wins: KILL, LEAD_STATE, CONSENT, TOUCH_CAP, MIN_GAP,
-BUY_ASK_ONCE, ORDER, TEXT. When in doubt it blocks.
+FAST_REPLY, BUY_ASK_ONCE, ORDER, TEXT. When in doubt it blocks.
 
 GateContext fields the loop must fill for orders and calls:
   last_inbound["received_at"]  when the yes was recorded (events.created_at, or the call reply's messages.created_at)
   latest_quote_at              when the latest quote was recorded (quotes.created_at); the yes must be newer
   active_call_id               the sandbox call_id while a call is in progress (continuation turns), else None
+  reply_to                     the lead's latest inbound written message, for a fast reply (FAST_REPLY), else None
 """
 import copy
 import hashlib
@@ -64,6 +65,10 @@ AMBIGUOUS_NUMBER_WORDS = ["on", "bir"]
 
 PRICE_PLACEHOLDER = "{{price}}"
 
+FAST_REPLY_CHANNELS = ("whatsapp", "email")
+PRICE_WORDS = ["fiyat", "ücret", "ne kadar", "kaç para", "pahalı", "indirim", "rakam", "ucuz", "daha uygun", "price",
+               "cost", "how much", "expensive", "discount", "cheaper", "pricing"]
+
 # Turkish-aware lowercase, fold diacritics (so ASCII-typed "degilim" matches) and collapse whitespace
 _TR_UPPER = str.maketrans({"I": "ı", "İ": "i"})
 _FOLD = str.maketrans("ığşçöüâîû’", "igscouaiu'")
@@ -104,6 +109,21 @@ def has_hedge(text: str) -> bool:
     return bool(_HEDGE_RE.search(_AFFIRM_RE.sub(" ", _norm(text or ""))))
 
 
+# open-ended on the right so Turkish suffixes match ("fiyatı", "ücreti", "indirimi")
+_PRICE_RE = re.compile(_word_re(PRICE_WORDS).pattern.removesuffix(r"\b") + r"\w*")
+
+
+def asks_price(text: str) -> bool:
+    return bool(_PRICE_RE.search(_norm(text or "")))
+
+
+def fast_reply_target(r: dict | None) -> bool:
+    """An unanswered written question (or a price/question-mark maybe) a fast reply may answer. Pure; _act uses it."""
+    return bool(r) and not r["answered"] and r["channel"] in FAST_REPLY_CHANNELS and (
+        r["intent"] == "question"
+        or (r["intent"] in ("maybe", "other") and ("?" in (r["text"] or "") or asks_price(r["text"] or ""))))
+
+
 class FrozenQuote(Quote):
     """An approval's own quote: fields cannot be reassigned and raw is a read-only deep copy."""
     model_config = ConfigDict(frozen=True)
@@ -134,6 +154,7 @@ class GateContext(BaseModel):
     active_call_id: str | None = None
     approval_id: str | None = None  # the server's recorded customer approval for latest_quote
     last_touch_type: str | None = None  # action_type of the lead's latest sent touch
+    reply_to: dict | None = None  # message_id, channel, intent, text, answered
 
 
 class Denial(BaseModel):
@@ -232,11 +253,24 @@ def _violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> tuple[str,
     if a.action_type not in NOT_A_TOUCH and not continuation:
         if ctx.touches >= cfg.MAX_TOUCHES:
             return "TOUCH_CAP", f"{ctx.touches} touches >= {cfg.MAX_TOUCHES}"
-        # the one relaxation: a single follow_up right after a same-day call (the next one hits MIN_GAP again)
+        # the only relaxations, both of MIN_GAP: a single follow_up right after a same-day call (the next one hits
+        # MIN_GAP again), and one fast reply per unanswered inbound question on its own channel (FAST_REPLY)
         handoff = (a.action_type == "follow_up" and a.goal == "call_handoff" and ctx.last_touch_type == "call"
                    and ctx.last_touch_day == ctx.sim_day)
-        if not handoff and ctx.last_touch_day is not None and ctx.sim_day - ctx.last_touch_day < cfg.MIN_GAP_DAYS:
+        fast = a.action_type == "follow_up" and a.goal == "fast_reply"
+        fast_ok = (fast and cfg.FAST_REPLY and fast_reply_target(ctx.reply_to)
+                   and a.channel == ctx.reply_to["channel"])
+        gap = ctx.last_touch_day is not None and ctx.sim_day - ctx.last_touch_day < cfg.MIN_GAP_DAYS
+        if gap and not (handoff or fast_ok):
             return "MIN_GAP", f"last touch day {ctx.last_touch_day}, today {ctx.sim_day}"
+        if fast and not fast_ok:
+            return "FAST_REPLY", "no unanswered question on this channel"
+        if fast and (a.text is None or "?" in a.text):
+            return "BUY_ASK_ONCE", "a fast reply carries no question"
+        q = ctx.latest_quote
+        if fast and PRICE_PLACEHOLDER in a.text and not (
+                q is not None and q.expires_day is not None and ctx.sim_day <= q.expires_day):
+            return "TEXT", "price placeholder without a valid quote"
     if a.action_type == "offer" and ctx.close_asked:
         return "BUY_ASK_ONCE", "buy question already asked"
     if a.action_type == "confirm_order" and (why := _order_violation(a, ctx, cfg)):

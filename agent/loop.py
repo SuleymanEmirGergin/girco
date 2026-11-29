@@ -28,10 +28,12 @@ from agent.llm.extract import extract_signal
 from agent.llm.lint import lint_text
 from agent.llm.provider import LLM
 from agent.llm.templates import fallback_message
-from agent.llm.write import _fb, pick_lang, write_message
+from agent.llm.write import _fb, pick_lang, thread_lang, write_message
 from agent.panel import answer_panel, why_rows
 from agent.safety import gatelog
-from agent.safety.gate import PRICE_PLACEHOLDER, ApprovedAction, Denial, check, check_text, fill_price, idem_key
+from agent.safety.gate import (
+    PRICE_PLACEHOLDER, ApprovedAction, Denial, asks_price, check, check_text, fast_reply_target, fill_price, idem_key,
+)
 from agent.twin.beliefs import ATTRS, Belief, from_json, prior_for, silence_update, update
 from agent.twin.policy import CLOSED_STATUSES, Decision, PolicyConfig, channel_key, choose
 from agent.twin.priority import top_leads
@@ -511,6 +513,12 @@ async def _lead_ctx(ctx: Ctx, conn, lead_id: str) -> dict:
                 out["matchmaking"] = fact
         except Exception as e:
             await db.incident(conn, lead_id, "matchmaking_fact_failed", {"error": repr(e)[:500]})
+    if ctx.settings.FAST_REPLY:  # design 4.1: the thread's language, not the last line's
+        persona_lang, texts = (await (await conn.execute(
+            "select persona->>'lang', array(select m.text from messages m where m.lead_id = l.lead_id"
+            " and m.direction = 'in' order by m.id desc limit 5) from leads l where lead_id = %s", (lead_id,))).fetchone())
+        if (lang := thread_lang(texts, persona_lang)) is not None:
+            out["dominant_lang"] = lang
     return out
 
 
@@ -521,12 +529,17 @@ async def _text(ctx: Ctx, lead_ctx: dict, goal: str, action_type: str, channel: 
         text = await write_message(ctx.llm, goal, action_type, lead_ctx, channel, lang, ctx.policies.get("facts", ""))
         if text == fb:
             return fb
-        if check_text(text) is None and (await lint_text(ctx.llm, text, ctx.policies))[0]:
+        # a fast reply asks nothing, and names the price (via the placeholder) exactly when it has a quote for it
+        fast_bad = goal.startswith("fast_reply") and (
+            "?" in text or (PRICE_PLACEHOLDER in text) != (goal == "fast_reply:price"))
+        if not fast_bad and check_text(text) is None and (await lint_text(ctx.llm, text, ctx.policies))[0]:
             return text
     return fb
 
 
-async def _message(ctx: Ctx, conn, lead_id: str, d: Decision) -> str:
+async def _message(ctx: Ctx, conn, lead_id: str, d: Decision, may_quote: bool = True) -> str:
+    if d.goal == "fast_reply":
+        return await _fast_reply(ctx, conn, lead_id, d, may_quote)
     ticket = await _tier(ctx, conn, lead_id) if d.action_type == "offer" else None
     did = await db.new_decision(conn, lead_id, ctx.sim_day, d, ticket_type=ticket)
     if d.action_type == "offer" and await _new_quote(ctx, conn, lead_id, did) is None:
@@ -542,6 +555,32 @@ async def _message(ctx: Ctx, conn, lead_id: str, d: Decision) -> str:
     if d.action_type == "offer" and a.quote:
         req["quote"] = a.quote.model_dump(mode="json")
     return await _send(ctx, conn, a, req)
+
+
+async def _fast_reply(ctx: Ctx, conn, lead_id: str, d: Decision, may_quote: bool) -> str:
+    """Design 3: answer the lead's open question now. The text is written before the gate, which checks it has no
+    question; a price question gets the server's price via a valid quote (reused, or created if may_quote)."""
+    did = await db.new_decision(conn, lead_id, ctx.sim_day, d)
+    r = (await db.reply_targets(conn, [lead_id])).get(lead_id)
+    priced = False
+    if r and asks_price(r["text"] or ""):
+        priced = await _valid_quote(ctx, conn, lead_id)
+        if not priced and may_quote:
+            priced = await _new_quote(ctx, conn, lead_id, did) is not None
+            if not priced:
+                if (await (await conn.execute("select status from leads where lead_id = %s",
+                                              (lead_id,))).fetchone())[0] == "frozen":
+                    return "denied"
+                did = await db.new_decision(conn, lead_id, ctx.sim_day, d)  # that one is dead: answer without a price
+    goal = "fast_reply:price" if priced else "fast_reply"
+    text = await _text(ctx, await _lead_ctx(ctx, conn, lead_id), goal, d.action_type, d.channel,
+                       await _lang(ctx, conn, lead_id))
+    a = await _gate(ctx, conn, ProposedAction(lead_id=lead_id, action_type=d.action_type, channel=d.channel,
+                                              goal=d.goal, ticket_type=None, source="agent", text=text,
+                                              decision_id=did))
+    if a is None:
+        return "denied"
+    return await _send(ctx, conn, a, {"lead_id": lead_id, "channel": a.channel, "text": fill_price(text, a.quote)})
 
 
 async def _confirm(ctx: Ctx, conn, lead_id: str, **override) -> str:
@@ -798,6 +837,7 @@ async def _act(ctx: Ctx, conn, yes_leads: set[str], blocked: set[str], st: TickS
         "select distinct lead_id from decisions where status = 'pending'")).fetchall()}  # outbox owns these
     sem = asyncio.Semaphore(ctx.settings.CONCURRENCY)
     waiting = await _awaiting_eligibility(ctx, conn)
+    replies = await db.reply_targets(conn, list(states)) if ctx.settings.FAST_REPLY else {}
     jobs = []
     allowed = _canary(ctx, states)
     for lead_id, (b, ls) in states.items():
@@ -813,9 +853,13 @@ async def _act(ctx: Ctx, conn, yes_leads: set[str], blocked: set[str], st: TickS
             continue
         if d.action_type == "offer" and lead_id in waiting:
             continue  # the organizer answers within seconds; offering now would quote the wrong tier
+        r = replies.get(lead_id)  # design 3: only where the policy waits; its own contact answers the message too
+        if (d.action_type == "wait" and fast_reply_target(r) and ls.consents.get(r["channel"]) == "ok"
+                and ls.touches < ctx.settings.MAX_TOUCHES):
+            d = Decision(action_type="follow_up", channel=r["channel"], goal="fast_reply", values={}, predicted={})
         if d.action_type != "wait":
             job = _on_lead(ctx, sem, lead_id, _call, d, st) if d.channel == "voice" else _on_lead(
-                ctx, sem, lead_id, _message, d)
+                ctx, sem, lead_id, _message, d, lead_id not in waiting)  # awaiting eligibility: no new quote
             jobs.append((lead_id, False, job))
     results = await asyncio.gather(*(j for _, _, j in jobs), return_exceptions=True)
     for (lead_id, is_order, _), r in zip(jobs, results):
