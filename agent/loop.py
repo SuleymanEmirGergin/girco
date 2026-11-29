@@ -21,7 +21,7 @@ from agent.contracts import (
     SandboxUnprocessable, Signal,
 )
 from agent.executor import call_result, dispatch, record_pending
-from agent.handoff import disposition, handoff_channel
+from agent.handoff import disposition, handoff_channel, voice_due
 from agent.llm.brief import handoff_brief
 from agent.llm.call import CallStep, call_step
 from agent.llm.extract import extract_signal
@@ -835,6 +835,13 @@ async def _ensure_brief(ctx: Ctx, conn, lead_id: str) -> None:
 
 # 5-6. policy and actions -------------------------------------------------------------------------------------------
 
+async def _voice_candidates(conn) -> set[str]:
+    """Leads that answered in writing and were never called; any call decision, even a denied one, counts."""
+    return {r[0] for r in await (await conn.execute(
+        "select lead_id from messages where direction = 'in' and channel in ('whatsapp', 'email')"
+        " except select lead_id from decisions where action_type = 'call'")).fetchall()}
+
+
 async def _act(ctx: Ctx, conn, yes_leads: set[str], blocked: set[str], st: TickStats) -> None:
     avg = (await (await conn.execute("select avg(price) from quotes")).fetchone())[0]
     if avg:  # real quotes replace the list-price margin as they arrive
@@ -844,6 +851,7 @@ async def _act(ctx: Ctx, conn, yes_leads: set[str], blocked: set[str], st: TickS
         "select distinct lead_id from decisions where status = 'pending'")).fetchall()}  # outbox owns these
     sem = asyncio.Semaphore(ctx.settings.CONCURRENCY)
     waiting = await _awaiting_eligibility(ctx, conn)
+    due = await _voice_candidates(conn) if ctx.settings.VOICE_ROTATION else set()
     replies = await db.reply_targets(conn, list(states)) if ctx.settings.FAST_REPLY else {}
     jobs = []
     allowed = _canary(ctx, states)
@@ -865,6 +873,11 @@ async def _act(ctx: Ctx, conn, yes_leads: set[str], blocked: set[str], st: TickS
                 and ls.touches < ctx.settings.MAX_TOUCHES - (0 if ls.close_asked else 1)):  # one kept for the offer
             d = Decision(action_type="follow_up", channel=r["channel"], goal="fast_reply", values={}, predicted={})
         if d.action_type != "wait":
+            # a post-maybe follow_up stays text: the call's own handoff would be a second follow_up
+            if (lead_id in due and d.channel != "voice" and d.action_type != "follow_up"
+                    and voice_due(ls.consents, ls.touches, ctx.cfg.max_touches)):
+                d = d.model_copy(update={"channel": "voice", "predicted": ctx.model.predict(
+                    b, d.action_type, "voice", ctx.offer, ls.touches)})  # the Brier score must judge the channel we used
             job = _on_lead(ctx, sem, lead_id, _call, d, st) if d.channel == "voice" else _on_lead(
                 ctx, sem, lead_id, _message, d, lead_id not in waiting)  # awaiting eligibility: no new quote
             jobs.append((lead_id, False, job))

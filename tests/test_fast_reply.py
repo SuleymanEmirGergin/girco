@@ -7,7 +7,7 @@ from agent import db, loop
 from agent.contracts import Lead, Signal
 from agent.llm.lint import LintOut
 from agent.llm.write import WriterOut
-from tests.test_loop import Router, StubPort, boot, env, ev, lead, rows, sure_signal  # noqa: F401 (env: fixture)
+from tests.test_loop import Router, StubPort, boot, env, ev, lead, rows, steps, sure_signal  # noqa: F401 (env: fixture)
 
 
 # db ----------------------------------------------------------------------------------------------------------------
@@ -110,6 +110,17 @@ async def test_question_after_an_offer_gets_one_fast_reply(env, on):
     assert len(sends) == 2 and sends[1][2] == "email" and sends[1][3] == ANSWER
     assert fast_rows(env) == [("done", "email")]
     assert rows(env.conn, "select touches, close_asked from leads where lead_id = 'L1'") == [(touches + 1, close)]
+
+
+async def test_fast_reply_stays_on_the_inbound_channel_under_voice_rotation(env):
+    port = StubPort([lead("L1", channels=("email", "voice"), lang="en")])
+    client = answering()
+    client.by["CallStep"] = steps(("Hello, may I tell you about the event?", "none"))  # a call would really be placed
+    ctx, _ = await offered(env, port, client)
+    ctx.settings = ctx.settings.model_copy(update={"VOICE_ROTATION": True, "CALL_HANDOFF": True})
+    port.batches = [[ev("e1", "L1", "Where is the venue?", channel="email", day=0)]]
+    await loop.tick(ctx)  # a written replier never called: rotation must not turn the fast reply into a call
+    assert port.sent_to("L1", "call") == [] and fast_rows(env) == [("done", "email")]
 
 
 @pytest.mark.parametrize("block", ["opt_out", "touch_cap"])

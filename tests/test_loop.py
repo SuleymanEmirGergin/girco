@@ -101,7 +101,7 @@ class StubPort:
         return {"order_id": "O1", "status": "confirmed"}
 
     async def upsert_crm(self, lead_id, status, notes, quote_id, idem_key, kind="touchpoint", fields=None):
-        self.writes.append(("crm", lead_id, status, quote_id, idem_key, fields))
+        self.writes.append(("crm", lead_id, status, quote_id, idem_key, fields, kind))
 
     async def end_call(self, lead_id, call_id, disposition, idem_key):
         self.writes.append(("end_call", lead_id, call_id, disposition, idem_key))
@@ -595,7 +595,7 @@ async def test_a_booking_seen_on_a_later_refresh_closes_the_lead(env):
     assert rows(env.conn, "select status from leads") == [("won",)]
 
 
-FLAGS = ("LEAD_MEMORY", "CRM_FIELDS", "CALL_HANDOFF", "MATCHMAKING")
+FLAGS = ("LEAD_MEMORY", "CRM_FIELDS", "CALL_HANDOFF", "MATCHMAKING", "VOICE_ROTATION")
 
 
 def flags(ctx, *on):
@@ -701,3 +701,76 @@ async def test_handoff_message_is_counted_in_tick_stats(env, monkeypatch):
     st = await loop.tick(ctx)
     assert len(port.sent_to("L1", "call")) == 1 and len(port.sent_to("L1")) == 1
     assert st.actions == 2  # the call and its handoff message
+
+
+def rotation_port(consents=("voice", "whatsapp"), batches=None):
+    reply = "Ekiple gelmeyi düşünüyorum"
+    return StubPort([lead("L1", channels=consents)], call_replies=[(reply, True)],
+                    batches=[[ev("e1", "L1", reply, day=0)]] if batches is None else batches)
+
+
+async def rotation_tick(env, port, *on):
+    ctx = await boot(env, port, Router(CallStep=steps(("Merhaba, bir sorum olacak.", "none")), Signal=sure_signal))
+    flags(ctx, *on)
+    await loop.tick(ctx)
+    return ctx
+
+
+async def test_voice_rotation_calls_a_lead_who_answered_in_writing_and_hands_off(env):
+    port = rotation_port()
+    await rotation_tick(env, port, "CALL_HANDOFF", "VOICE_ROTATION")
+    assert len(port.sent_to("L1", "call")) == 1
+    assert [e[3] for e in port.sent_to("L1", "end_call")] == ["follow_up_requested"]
+    assert [w[2] for w in port.sent_to("L1")] == ["whatsapp"]
+    assert rows(env.conn, "select status from decisions where goal = 'call_handoff'") == [("done",)]
+    assert any(w[6] == "call_summary" for w in port.sent_to("L1", "crm"))
+    assert rows(env.conn, "select channel from decisions where action_type = 'call'") == [("voice",)]
+    assert rows(env.conn, "select kind from incidents") == []
+    async with env.pool.connection() as conn:
+        assert await loop._voice_candidates(conn) == set()  # called once: never rotated to voice again
+
+
+async def test_voice_rotation_off_keeps_the_written_channel(env):
+    port = rotation_port()
+    await rotation_tick(env, port, "CALL_HANDOFF")
+    assert port.sent_to("L1", "call") == [] and [w[2] for w in port.sent_to("L1")] == ["whatsapp"]
+
+
+async def test_voice_rotation_needs_a_written_reply(env):
+    port = rotation_port(batches=[])
+    await rotation_tick(env, port, "CALL_HANDOFF", "VOICE_ROTATION")
+    assert port.sent_to("L1", "call") == []
+
+
+async def test_voice_rotation_respects_a_voice_opt_out(env):
+    port = rotation_port()
+    ctx = await boot(env, port, Router(Signal=sure_signal))
+    flags(ctx, "CALL_HANDOFF", "VOICE_ROTATION")
+    async with env.pool.connection() as conn:
+        await loop._refresh_leads(ctx, conn)
+    env.conn.execute("update consents set state = 'opted_out' where lead_id = 'L1' and channel = 'voice'")
+    await loop.tick(ctx)
+    assert port.sent_to("L1", "call") == [] and [w[2] for w in port.sent_to("L1")] == ["whatsapp"]
+
+async def test_voice_rotation_leaves_the_post_maybe_follow_up_a_text(env):
+    port = rotation_port()
+    ctx = await boot(env, port, Router(CallStep=steps(("Merhaba, bir sorum olacak.", "none")), Signal=sure_signal))
+    flags(ctx, "CALL_HANDOFF", "VOICE_ROTATION")
+    async with env.pool.connection() as conn:
+        await loop._refresh_leads(ctx, conn)
+    env.conn.execute("update leads set status = 'maybe', close_asked = true where lead_id = 'L1'")
+    await loop.tick(ctx)
+    assert rows(env.conn, "select action_type, channel from decisions") == [("follow_up", "whatsapp")]
+    assert port.sent_to("L1", "call") == [] and [w[2] for w in port.sent_to("L1")] == ["whatsapp"]  # one follow-up, no handoff
+
+
+async def test_voice_candidates_are_written_repliers_never_called(env):
+    for lid in ("L1", "L2", "L3"):
+        env.conn.execute("insert into leads (lead_id, region) values (%s, 'EU')", (lid,))
+    for lid, chan in (("L1", "email"), ("L2", "voice"), ("L3", "whatsapp")):
+        env.conn.execute("insert into messages (lead_id, direction, channel, text, sim_day) values (%s, 'in', %s, 'hi', 1)",
+                         (lid, chan))
+    env.conn.execute("insert into decisions (lead_id, sim_day, action_type, channel, goal, predicted, status)"
+                     " values ('L3', 1, 'call', 'voice', 'team', '{}', 'denied')")
+    async with env.pool.connection() as conn:
+        assert await loop._voice_candidates(conn) == {"L1"}
