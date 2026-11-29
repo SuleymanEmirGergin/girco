@@ -466,4 +466,294 @@ Elle doğrulama: `scripts/e2e_fake_run.py` `CHANNEL_OPTOUT=true` ile; sahte sand
 - Aramada "Beni aramayın" yalnızca sesi kapatır (görevdeki "stop emailing me" örneğiyle aynı mantık); yanında "bir daha", "asla", "rahatsız" gibi söz varsa küreseldir.
 - `_refresh_leads` bir tick'te hata verirse o tick eski izinlerle devam eder (mevcut davranış); kanal atlamayı MIN_GAP içindeki sonraki eşitlemeler ve en kötü durumda sunucunun 403'ü (lead donar) yakalar.
 
-## 3. (sonra yazılacak)
+
+### 2.x Ek: kanal değişiminden sonra tek yeniden teklif (`reoffer_switch`)
+
+Kullanıcı onayıyla eklendi (canlı koşu, lead_010/011). `CHANNEL_OPTOUT` açıkken, satın alma sorusu sonradan kapanan bir kanaldan gitmiş bir lead'e izinli bir kanaldan bir kez daha teklif gidebilir. Koşullar `db.reoffer_ok` içinde: durum offered/engaged ve close_asked; son teklifin kanalı artık opted_out, en az bir kanal ok; tüm durdurmalar tek kanallı ve içlerinde 'not now' türü kelime yok; hiçbir olayda no/maybe niyeti yok; sesli gelen mesaj yok; diğer gelen mesajlarda ret veya 'şimdi değil' kelimesi yok (`_REOFFER_NOT_NOW_RE`; yalın 'for now' / 'şimdilik' nötr). `reoffer_switch` bir ONCE hedefidir; kapı yalnızca bu hedef için `BUY_ASK_ONCE`'ı kaldırır, CONSENT, TOUCH_CAP ve MIN_GAP geçerlidir. Sonraki 'evet' normal onay ve sipariş yolundan geçer.
+
+## 3-min. Her yerde bütçe, en küçük kesim (`BUDGET_ALL`)
+
+Tam tasarımın (`spec-item3.md`) ~40 dakikada kodlanıp test edilebilecek alt kümesi. Hedef: (1) lead'in "bütçemi aşıyor" dediği ya da yazdığı bütçeyi aşan bir fiyat **bir daha asla** söylenmez, (2) bütçesini aşan teklif almış, reddetmemiş lead'e **tek** saygılı "bütçe cevabı" gider, (3) politika teklifi bütçeye uyan katmanı fiyatlar.
+
+**Değişmezler.** Fiyat hesaplanmaz, her fiyat sunucu teklifinden `{{price}}` ile gelir; indirim uydurulmaz. Öğrenci bileti yalnızca uygunluk onayı olan lead'e (`_budget_fit` zaten `requires_approval` katmanı `_eligible` değilse eler). Tek satın alma sorusu (`BUY_ASK_ONCE`) aynen. Reddetmiş (`refused`), `opted_out`, `won`, `frozen` lead'e hiçbir yeni mesaj yok: `CLOSED_STATUSES` / `CLOSED_STATES`'e istisna **eklenmez**, `BUDGET_WINBACK` kapalı kalır ve koduna dokunulmaz. `MAX_TOUCHES`, `MIN_GAP_DAYS`, onay akışı, `executor.py`, şema, `contracts.py`, `web/` değişmez.
+
+### 0. Kararlar (kısa)
+
+| Soru | Karar |
+|---|---|
+| (a) NO_FIT'te ne olur | **Düz `wait`**: karar satırı yok, sunucu isteği yok, mesaj yok. Sayısız "uyan yok" satırı (`_no_fit`) bu kesimde **yok**. |
+| (b) Yeni hedef mi, `budget_winback` mi | **Yeni ONCE hedefi `budget_answer`**, `_nudge_send` yolunu kullanır. `budget_winback`'in reddetmiş-lead istisnaları kullanılmaz. |
+| (b) Metni kim yazar | **Yalnızca şablon** (LLM yok). `NUDGE_RULES` / `NUDGE_GOALS` değişmez → bayrak kapalıyken istem metni de aynı. |
+| (c) Kapı | Yeni kural `BUDGET`: fiyat taşıyan her ajan eylemi (`confirm_order` hariç), son teklif `budget_cap`'i aşıyorsa reddedilir. |
+| (d) Bayrak | `BUDGET_ALL: bool = False`. `BUDGET_TIER`'ı **içermez** (`BUDGET_ON` özelliği yok). Canlıda `FAST_REPLY=true, BUDGET_TIER=true, BUDGET_ALL=true` birlikte açılır. |
+| Tutarsız itiraz ("bu fiyat bütçemin üzerinde") | **Örtük bütçe**: itiraz edilen teklifin fiyatının bir sent altı. Tek yerde hesaplanır: `db.budget_cap`. |
+| Fiyat merdiveni (iki fiyat) | **Yapılmaz.** `fill_price` tek teklifi doldurur; iki yer tutucu kapıyı ve `fill_price`'ı değiştirir. İtiraz sonrası mesaj zaten tek, daha ucuz katmanı söyler. |
+| "Hayır" etiketli yumuşak ret | Çıkarıcı `intent=no` derse lead `refused` olur → kapsam dışı. Lead `offered` / `maybe` kaldıysa (yumuşak "şimdilik / karar vermeyeceğim") kapsamda. Ayrım yalnızca lead durumu + son gelen mesajın niyeti/kelimeleriyle yapılır; yeni sınıflandırıcı yok. |
+
+### 1. Ayar
+
+- `agent/config.py`: `BUDGET_ALL: bool = False  # design 2026-11-29 skor-kaldiraclari 3 (min)`
+- `docker-compose.yml`: `BUDGET_ALL: ${BUDGET_ALL:-false}`
+
+### 2. Tek kaynak: `budget_cap`
+
+`agent/safety/gate.py` (saf):
+
+```python
+# design skor-kaldiraclari 3: the lead says the price heard is above its budget (with or without an amount)
+_OVER_BUDGET_RE = re.compile(
+    r"\bbutce\w*\s+(?:\w+\s+){0,2}?(?:uzerinde|ustunde|disinda|as\w+|yetm\w+)\b|\bpahali\w*|\bfazla\s+geldi\b"
+    r"|\b(?:over|above|beyond|out\s+of|outside)\s+(?:my\s+|our\s+)?budget\b|\btoo\s+expensive\b"
+    r"|\bcan(?:'|no)?t\s+afford\b")
+
+def over_budget(text: str | None) -> bool:
+    return bool(_OVER_BUDGET_RE.search(_norm(text or "")))
+```
+
+(`_norm` sonrası metinde çalışır; kodlayıcı `_norm`'un aksanları nasıl indirdiğine bakıp deseni ona göre doğrular. Canlı cümle `"bu fiyat bütçemin üzerinde"` mutlaka eşleşmeli; test var.)
+
+`GateContext`'e alan: `budget_cap: float | None = None  # BUDGET_ALL: highest price the lead may be told (db.budget_cap)`. `budget_usd` olduğu gibi kalır (mevcut kurallar onu okur).
+
+`agent/db.py`:
+
+```python
+async def budget_cap(conn, lead_id: str) -> Decimal | None:
+    """BUDGET_ALL: the highest price this lead may be told. The lowest of: its stated budget
+    (memory.lead_memory budget_usd) and, for each inbound message that calls the price over budget
+    (gate.over_budget), one cent below the lead's latest quote older than that message. None when neither exists."""
+```
+
+- Gelen mesajlar: `select text, created_at from messages where lead_id = %s and direction = 'in' order by id desc limit 50` (yazılı + sesli); `over_budget(text)` olanların her biri için `select price from quotes where lead_id = %s and created_at < %s order by created_at desc limit 1`; bulunan fiyat `- Decimal("0.01")`.
+- Dönüş: bulunanların ve (varsa) `Decimal(str(budget_usd))`'nin en küçüğü.
+- `gate_context`: `budget_cap=await budget_cap(conn, lead_id)` (her zaman doldurulur; bayrak kapalıyken hiçbir kural okumaz, tek fark fazladan sorgu).
+
+Örnekler: 549 teklif + tutarsız itiraz → 548.99 (Founder 289 liste uyar). 231.20 + itiraz → 231.19 (Community uyar). `$100` + 549 teklif, itiraz yok → 100. `$600` + 549'a itiraz → 548.99.
+
+### 3. Kapı (`gate._violation`)
+
+**3.1 `BUDGET` kuralı**: `BUY_ASK_ONCE` (teklif) satırından hemen sonra, `ORDER`'dan önce, temas bloğunun dışında (aramanın devam turlarını da kapsar):
+
+```python
+# design skor-kaldiraclari 3: the agent never names a price above the lead's budget or a price it called too high
+if (cfg.BUDGET_ALL and a.source == "agent" and a.action_type != "confirm_order" and ctx.budget_cap is not None
+        and (a.action_type == "offer" or PRICE_PLACEHOLDER in (a.text or ""))
+        and ctx.latest_quote is not None
+        and Decimal(str(ctx.latest_quote.price)) > Decimal(str(ctx.budget_cap))):
+    return "BUDGET", "quote price above the lead's budget"
+```
+
+`confirm_order` engellenmez: fiyatı görüp "evet" diyen müşteri kararını vermiştir. İnsan mesajı (`source != "agent"`) kapsam dışı (istek "any agent action").
+
+**3.2 `budget_answer` hedefi**:
+
+```python
+ONCE_GOALS = ("trust_nudge", "budget_winback", "budget_answer")
+
+def budget_answer_target(r: dict | None) -> bool:
+    """The lead's last written message leaves the door open: no refusal/yes/opt-out intent, no hard-refusal,
+    negative or opt-out word (BUDGET_ALL). Not tied to 'answered': the trigger is the over-budget quote. Pure."""
+    t = _norm(r["text"] or "") if r else ""
+    return (bool(r) and r["channel"] in FAST_REPLY_CHANNELS and r["intent"] in ("maybe", "other", "question")
+            and not _HARD_REFUSAL_RE.search(t) and not _NEGATIVE_RE.search(t) and not _OPT_OUT_RE.search(t))
+```
+
+`_violation` içinde, `winback` satırlarının yanına:
+
+```python
+answer = a.action_type == "follow_up" and a.goal == "budget_answer"
+...
+answer_ok = (answer and cfg.BUDGET_ALL and a.source == "agent" and same and ctx.close_asked
+             and ctx.lead_status in ("offered", "maybe") and "budget_answer" not in ctx.used_goals
+             and budget_answer_target(ctx.reply_to))
+```
+
+- `MIN_GAP`: **uyar** (gevşetme listesine eklenmez: `handoff or fast_ok or nudge_ok` aynen).
+- `if (nudge and not nudge_ok) or (winback and not winback_ok) or (answer and not answer_ok): return "NUDGE", ...`
+- `if nudge or winback or answer:` → mevcut dört metin kuralı aynen (metin zorunlu, soru yok, aciliyet yok, `{{price}}` + geçerli teklif).
+- Fiyat ≤ bütçe: 3.1 `BUDGET` kuralı zaten kapsar; ek olarak `if answer and ctx.budget_cap is None: return "NUDGE", "no budget"`.
+- `LEAD_STATE` satırı **değişmez** → kapalı lead'e `budget_answer` `LEAD_STATE` ile reddedilir. `TOUCH_CAP`, `CONSENT`, `KILL`, sahiplik olağan.
+- Yan etki (bilinçli): `trust_nudge` `not ctx.used_goals` istediği için `budget_answer` almış lead'e güven dürtmesi gitmez; baskı azalır.
+
+Bayrak kapalıyken: `ONCE_GOALS`'a eklenen değer hiçbir satırla eşleşmez (`budget_answer` kararı hiç üretilmez); `answer` her zaman `False`.
+
+### 4. Döngü (`agent/loop.py`)
+
+**4.1 Yardımcı**
+
+```python
+async def _cap(ctx, conn, lead_id) -> Decimal | None:
+    """BUDGET_ALL: db.budget_cap, else None (flag off: no query)."""
+
+async def _answer_due(ctx, conn, lead_id) -> Decimal | None:
+    """BUDGET_ALL: the cap when the lead's latest quote is priced above it AND some tier fits it by list price
+    (_budget_fit), else None. Shared by _act (pre-filter) and _budget_answer."""
+```
+
+**4.2 `_tier`**: koşul `if not (s.BUDGET_ALL or (s.BUDGET_TIER and s.FAST_REPLY)): return tier`; bütçe okuması `b = await _cap(...) if s.BUDGET_ALL else lead_memory[...]["budget_usd"]`. Gerisi aynı. Böylece `_new_quote(tier=None)` çağıran her yol (ses, güven dürtmesi, hızlı cevabın fiyat dalı) liste fiyatı uyan katmanı ister.
+
+**4.3 Politika teklifi (`_message`, `action_type == "offer"`)**: (a)
+
+```python
+ticket = await _tier(...) if offer else None
+cap = await _cap(ctx, conn, lead_id)                       # None when the flag is off
+fit_b = None
+if offer and cap is not None:
+    lp = _list_price(ctx.policies, await _default_tier(ctx, conn, lead_id))
+    if lp is not None and cap < lp:                        # the lead's own tier is over budget
+        if not (await _budget_fit(ctx, conn, lead_id, cap))[1] or await _no_fit_today(conn, lead_id, ctx.sim_day):
+            return "wait"                                  # NO_FIT: no decision, no quote, no message
+        fit_b = cap
+did = await db.new_decision(...)
+if offer and fit_b is not None:
+    got = await _budget_quote(ctx, conn, lead_id, did, fit_b)   # existing ladder incl. the campaign probe
+    if got is NO_FIT:
+        return await _no_answer(conn, did, "budget: no fit")
+    if got is None:
+        return "denied"
+    ticket = got[0].ticket_type
+    await conn.execute("update decisions set ticket_type = %s where id = %s", (ticket, did))
+elif offer and await _new_quote(ctx, conn, lead_id, did) is None:
+    return "denied"
+```
+
+- `_no_fit_today`: `select 1 from decisions where lead_id = %s and sim_day = %s and deny_reason = 'budget: no fit' limit 1` (loop.py içinde iki satır; `db.py`'ye fonksiyon eklenmez). Sunucu her uyan katmanı tükenmiş derse günde en çok bir ölü karar.
+- Lead'in kendi katmanı liste fiyatıyla bütçeye uyuyorsa bugünkü yol (`_new_quote`); bütçe yüksek diye üst katmana çıkılmaz.
+- `_budget_quote` **değişmez** (`prefer`, tam merdiven, erken `NO_FIT` düzeltmesi yok).
+
+**4.4 Kapıdan sonra yazılan metin (`_message`, teklif dışı)**: `_text` döndükten sonra:
+
+```python
+if cap is not None and not offer and PRICE_PLACEHOLDER in text and a.quote and Decimal(str(a.quote.price)) > cap:
+    text = _fb(d.goal, d.action_type, d.channel, pick_lang(lead_ctx, lang))   # ask/follow_up/call_handoff: no price
+```
+
+(`lead_ctx` ve `lang` bunun için yerel değişkene alınır.) Kapının göremediği tek yol; "üçüncü 549" buradan da sızamaz.
+
+**4.5 Hızlı cevap (`_fast_reply`)**: tek satır ek, `budget = ...` satırından sonra:
+
+```python
+if ctx.settings.BUDGET_ALL and r and (budget is not None or asks_price(r["text"] or "") or over_budget(r["text"] or "")):
+    budget = await _cap(ctx, conn, lead_id)
+```
+
+Mevcut bütçe bloğu aynen çalışır: geçerli son teklif `cap`'i aşıyorsa `_budget_quote` → `fast_reply:budget` (uyan katman, soru yok) ya da `fast_reply:budget_none` (sayısız). Bugün "bu fiyat bütçemin üzerinde" (`fiyat` kelimesi `asks_price`'ı tetikliyor) aynı teklifi `fast_reply:price` ile yeniden söylüyordu; canlıdaki 549 ×6 buradan geliyor.
+
+**4.6 Güven dürtmesi (`_trust_nudge`)**: `b = await _cap(...) if s.BUDGET_ALL else lead_memory[...]["budget_usd"]` (ilk satır). Gerisi aynı.
+
+**4.7 Ses (`_call`)**: `close_asked` satırının yanına:
+
+```python
+if wants_price and (cap := await _cap(ctx, conn, lead_id)) is not None and not await _price_ok(ctx, conn, lead_id, cap):
+    step, wants_price = closing, False        # turn 0 -> _instead_of_call (text path, 4.3); later -> hang up
+```
+
+`_price_ok`: geçerli son teklif varsa `price <= cap`; yoksa `_list_price(policies, await _tier(...)) <= cap`. Sesli "uyan yok" cümlesi yok.
+
+**4.8 Bütçe cevabı** (b)
+
+`_act`, `choose`'dan ve `waiting` kontrolünden sonra, hızlı cevap dalından **önce**:
+
+```python
+r = replies.get(lead_id)
+if (s.BUDGET_ALL and d.action_type in ("wait", "follow_up") and ls.close_asked and ls.status in ("offered", "maybe")
+        and budget_answer_target(r) and not (s.FAST_REPLY and fast_reply_target(r, s.BUDGET_TIER))
+        and ls.consents.get(r["channel"]) == "ok" and ls.touches < s.MAX_TOUCHES
+        # MIN_GAP checked here too, so a gate denial never uses up the one try
+        and (ls.last_touch_day is None or ctx.sim_day - ls.last_touch_day >= s.MIN_GAP_DAYS)
+        and "budget_answer" not in used.get(lead_id, ()) and lead_id not in waiting
+        and await _answer_due(ctx, conn, lead_id) is not None):
+    d = Decision(action_type="follow_up", channel=r["channel"], goal="budget_answer", values={}, predicted={})
+    jobs.append((lead_id, False, _on_lead(ctx, sem, lead_id, _budget_answer, d)))
+    continue
+```
+
+- `replies` / `used` yüklemesi: koşullara `or s.BUDGET_ALL` eklenir.
+- `follow_up` kararının da yerini alır: politikanın tek genel takibi yerine bütçe cevabı gider (aynı temas, daha iyi içerik). Gönderildikten sonra `follow_up_done` doğal olarak `True` olur (`load_states` değişmez) → ardından genel takip de gitmez.
+- Açık bir soru varsa (`fast_reply_target`) önce hızlı cevap çalışır (4.5 zaten uyan katmanı söyler; sonra `_answer_due` `None` olur).
+- Kanal: son yazılı gelen mesajın kanalı.
+
+```python
+async def _budget_answer(ctx: Ctx, conn, lead_id: str, d: Decision) -> str:
+    """Design skor-kaldiraclari 3 (min): one question-free message to an open lead whose latest quote is above its
+    budget, naming the tier that fits at the server's price. Once per lead; never to a closed lead."""
+    b = await _answer_due(ctx, conn, lead_id)
+    if b is None:
+        return "wait"
+    did = await db.new_decision(conn, lead_id, ctx.sim_day, d)
+    got = await _budget_quote(ctx, conn, lead_id, did, b)
+    if got is NO_FIT:
+        return await _no_answer(conn, did, "budget_answer: no fit")   # the try is used up
+    if got is None:
+        return "denied"
+    return await _nudge_send(ctx, conn, lead_id, d, did, got)
+```
+
+`_nudge_send`: tek satır değişir, şablon zorunlu:
+
+```python
+text = (_fb(d.goal, d.action_type, d.channel, pick_lang(lead_ctx, lang)) if d.goal == "budget_answer"
+        else await _text(ctx, lead_ctx, d.goal, d.action_type, d.channel, lang))
+```
+
+(`lang = await _lang(...)` yerel değişkene alınır.) `{tier}` yuvası ve "teklif değişti" kontrolü mevcut kodla çalışır. `_apply_done` değişmez: `follow_up` → `touches + 1`, `close_asked` ve durum aynı. Sonraki "evet": yeni teklif en yeni teklif olduğu için `approval_for` → `_confirm` → tek sipariş (mevcut yol).
+
+**Şablon** (`agent/llm/templates.py`, `_T["budget_answer"]`, `_kind` listesine eklenir):
+
+- TR: `Merhaba, bütçenizle ilgili yazdığınızı dikkate aldık. Size daha önce göstermediğimiz, daha uygun bir seçeneğimiz var: {tier}, güncel fiyatı {{price}}. İsterseniz 'evet' yazmanız yeterli. Karar sizin; yanıt vermenize gerek yok, bu konuda tekrar yazmayacağız.`
+- EN: `Hi, we have taken on board what you wrote about your budget. There is a more affordable option we had not shown you: {tier}, currently {{price}}. If you would like to go ahead, replying 'yes' is enough. The decision is yours; there is no need to answer and we will not write about this again.`
+
+Hem tutarlı bütçe (`$100`) hem tutarsız itiraz için doğru; müşterinin tutarını tekrar etmez, soru ve aciliyet yok.
+
+### 5. Canlı lead'ler bu kesimde
+
+- **lead_013** (`$100`, Investor 549 ×2, "Şu an için karar vermeyeceğim", 3 temas): lead `offered`/`maybe` ise ve `$100`'e uyan katman **varsa** tek `budget_answer`. Test verisinde Community 149 > 100 ve Student onay ister: öğrenci uygunluğu yoksa `_answer_due` `None` → **hiç mesaj yok** (düz bekleme). Canlı fiyat listesi farklıysa sonuç ona göre. Çıkarıcı o mesajı `no` etiketleyip lead'i `refused` yaptıysa kapsam dışı.
+- **lead_007** (`$180`, 549, 5 temas): `ls.touches < MAX_TOUCHES` yanlış → hiçbir şey. Tavan değişmez. Ayrıca `BUDGET` kuralı üçüncü 549'u her yoldan engeller.
+- **lead_002/004/015/017** (`refused`), **lead_009** (`opted_out`): `CLOSED_STATUSES` → `_act` atlar; kapı `LEAD_STATE`.
+
+### 6. Testler
+
+Yeni dosya `tests/test_budget_all.py` (`tests/test_close_more.py`'deki `offered`, `say`, `ticks`, `goal_rows`, `latest_quote`, `assert_clean`, `status` ve `tests/test_budget_tier.py`'deki `TierPort`, `approval`, `eligibility`, `latest` yeniden kullanılır; bayraklar `BUDGET_ALL=True, BUDGET_TIER=True, FAST_REPLY=True`; sahte katmanlar: student 49 onaylı, community 149, founder 289 → 231.20, investor 690 onaylı).
+
+| Test | Kurulum | Beklenen |
+|---|---|---|
+| `test_one_budget_answer_after_a_soft_not_now` | Investor uygun, teklif (Investor); "bütçem yaklaşık $450"; "biraz düşüneyim" (`maybe`); gün 2 | tek ek mesaj, aynı kanal; son teklif `pass_founder` 231.20; metinde `Founder Pass`, `?` yok, fiyat dışında rakam yok (`assert_clean`); `goal_rows("budget_answer") == [("done", None)]`; durum değişmedi, `close_asked` aynı |
+| `test_budget_answer_is_once` | yukarıdan devam: gün 5 tikler, yeni süreç (`boot`), yeni yumuşak mesaj, gün 9 | mesaj sayısı aynı, tek `budget_answer` kararı |
+| `test_yes_after_the_budget_answer_orders_once` | devam: "evet" + `approval(<yeni teklif>)` | tek sipariş, yeni teklifin `quote_id`'si; tekrar tiklerde ikinci sipariş yok |
+| `test_lead_013_shape_with_and_without_student` (parametre) | Investor teklif, "bütçem yaklaşık $100", yumuşak mesaj; a) öğrenci uygunluğu yok, b) `eligibility("pass_student")` | a) hiçbir yeni mesaj, karar, teklif isteği yok; b) tek `budget_answer`, `pass_student` 49.00 |
+| `test_objection_without_an_amount_never_requotes` (lead_007) | Investor teklif 549 benzeri; "bu fiyat bütçemin üzerinde" (`maybe`); tikler; aynı cümle tekrar | itirazdan sonraki hiçbir giden mesajda itiraz edilen fiyat yok; ilk cevap daha ucuz gerçek katman (Founder 231.20); ikinci itirazdan sonra Community 149.00 ya da sessizlik; aynı fiyat iki kez söylenmez |
+| `test_unaffordable_default_offer_quotes_the_fitting_tier` | Founder ilgisi, tekliften önce "$200" (gelen mesaj satırı), `loop._message(... offer ...)` | istenen katman `pass_community`; teklif 149.00; `decisions.ticket_type = pass_community`; metinde 231/289 yok |
+| `test_offer_with_no_fit_says_nothing` | Community ilgisi, "$100", teklif | dönüş `"wait"`; karar, teklif isteği, mesaj yok |
+| `test_refused_lead_gets_nothing` | teklif, "~$180", `REFUSALS[0]` (`no` → `refused`), gün 2–9 | yeni mesaj yok, `budget_answer` kararı yok |
+| `test_touch_cap_lead_gets_nothing` | `touches = MAX_TOUCHES` yapılır, uygun durum | yeni mesaj ve karar yok |
+| `test_min_gap_does_not_use_up_the_try` | aynı gün (gün 0) | karar yok; gün 2'de gider |
+| `test_post_gate_text_with_price_falls_back` | yazar `follow_up` metnine `{{price}}` koyar, son teklif `cap`'i aşar | giden metin şablon, fiyat yok |
+| `test_flag_off_unchanged` | `BUDGET_ALL=False`, aynı senaryolar | `budget_answer` kararı yok; teklif bugünkü katman (Founder); mevcut bütün testler değişmeden geçer |
+
+`tests/safety/test_gate.py`'ye (mevcut `once`, `quote`, bağlam yardımcılarıyla):
+
+- `over_budget`: `"bu fiyat bütçemin üzerinde"`, `"bütçemi aşıyor"`, `"too expensive"` → `True`; `"bütçem yaklaşık $100"`, `"teşekkürler"` → `False`.
+- `BUDGET`: teklif (`text=None`) + teklif 549 + `budget_cap=100` → `BUDGET`; `{{price}}`'lı `follow_up` ve sesli devam turu → `BUDGET`; `{{price}}`'sız `follow_up` → geçer; `budget_cap=600` → geçer; geçerli onaylı `confirm_order` → **onaylanır**; `BUDGET_ALL=False` → hiçbiri `BUDGET` değil.
+- `budget_answer`: `offered` + `close_asked` + `budget_cap` + teklif ≤ `cap` → onay; `MIN_GAP` içinde → `MIN_GAP`; `refused` / `opted_out` / `won` → `LEAD_STATE`; bayrak kapalı, `used_goals=["budget_answer"]`, başka kanal, `close_asked=False`, son mesaj `intent=no` ya da sert ret kelimesi → `NUDGE`; `?` → `BUY_ASK_ONCE`; teklif > `cap` → `BUDGET`; `touches = MAX_TOUCHES` → `TOUCH_CAP`.
+
+`tests/llm/test_close_more_templates.py`: `GOALS`'a `budget_answer`; `{tier}` sayısı `budget_winback` **ve** `budget_answer` için 1. `tests/llm/test_bilingual.py` hedef listesine eklenir (varsa aynı desen).
+
+### 7. Dosyalar
+
+- `agent/config.py`, `docker-compose.yml`: bayrak.
+- `agent/safety/gate.py`: `_OVER_BUDGET_RE`, `over_budget`, `budget_answer_target`, `ONCE_GOALS`, `GateContext.budget_cap`, `_violation` (`answer`, `BUDGET`), modül başlığına bir cümle.
+- `agent/db.py`: `budget_cap`; `gate_context`'te bir alan.
+- `agent/loop.py`: `_cap`, `_answer_due`, `_price_ok`, `_no_fit_today`, `_budget_answer` (yeni); `_tier`, `_message`, `_fast_reply` (1 satır), `_trust_nudge` (1 satır), `_nudge_send` (1 satır), `_call` (2 satır), `_act` (dal + iki yükleme koşulu); içe aktarmalar (`budget_answer_target`, `over_budget`).
+- `agent/llm/templates.py`: `budget_answer` şablonu, `_kind`.
+- `agent/executor.py`, `agent/llm/write.py`, `agent/memory.py`: **dokunulmaz**.
+
+Not: başka bir kodlayıcı aynı çalışma ağacında `db.py`, `gate.py`, `executor.py`, `loop.py` düzenliyor; bu değişiklikler onun bittiği halin üstüne uygulanmalı (satır numaraları kayabilir, çakışma `_act` ve `_violation` içinde beklenir).
+
+### 8. Tam tasarımdan atlananlar ve riskler
+
+- Atlandı: `BUDGET_ON` (bayrak içerme), `budget_at` + `_reusable` + `_fit_quote` (yükselen bütçede eski ucuz teklifin yeniden kullanımı), `_budget_quote(prefer)` ve tam merdiven (yalnızca `fit[:2]`; kampanya yoklaması bugünkü ipucu şartıyla), liste fiyatı uymayıp kampanyalı fiyatı uyan katman (erken `NO_FIT` kalır), `_no_fit` sayısız satırı ve `budget_none` şablonu, sesli "uyan yok" cümlesi, `db.no_fit_today`, `load_states` değişikliği, fiyat merdiveni.
+- Tükenen varsayılan katmanın `|alt` alternatifi bütçeyi aşabilir: kapı `BUDGET` ile reddeder; aşan teklif saklanmış olur ve sonraki tiklerde teklif yeniden denenebilir (nadir; yalnızca "tükendi" durumunda). Fiyat yine de söylenmez.
+- `_tier` yoklama yapmaz: ses / güven dürtmesi / hızlı cevabın fiyat dalında kampanyayla sığacak katman yerine bir alt katman istenebilir (güvenli yön, daha düşük gelir). Politika teklifi ve bütçe cevabı `_budget_quote`'tan geçtiği için ipucu varsa yoklar.
+- `over_budget` bağlama bakmaz ("pahalı değil" de eşleşir): hata yönü güvenli (daha ucuz katman ya da sessizlik), satış kaçırabilir.
+- Örtük sınır kalıcıdır: lead sonradan daha yüksek bir tutar yazsa bile itiraz ettiği fiyat bir daha söylenmez (en küçük kazanır). Kendi "evet"i (`confirm_order`) bundan etkilenmez.
+- `budget_answer` hakkı, sunucu uyan her katmanı "tükendi" derse mesaj gitmeden harcanır (`budget_answer: no fit`).
+- Bütçe son 50 gelen mesajdan okunur (mevcut kısayol).
