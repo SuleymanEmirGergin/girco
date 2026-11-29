@@ -173,7 +173,7 @@ export type LedgerRow = {
 export type Ledger = {
   checked_at: string; chain_ok: boolean;
   totals: { orders: number; matched: number; usd: string; matched_usd: string; all_yes: boolean; mismatch?: number; missing_server?: number; missing_local?: number; reconciled?: number; reconciled_usd?: string };
-  audit: { count: number; sample: { type: string | null; code: string | null; lead_id: string | null; at: string | null }[] } | null;
+  audit: { count: number; sample: { type: string | null; code?: string | null; severity?: string | null; lead_id: string | null; excerpt?: string | null; at: string | null }[] } | null;
   rows: LedgerRow[];
 };
 
