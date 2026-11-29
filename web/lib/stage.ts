@@ -65,7 +65,10 @@ function findCity(v: unknown): string | null {
 }
 
 export function cityOf(persona: Record<string, unknown>, region: string, leadId: string): { city: string; inferred: boolean } {
-  const named = findCity(persona.city) ?? findCity(persona.location);
+  // The organizer sends location as {city, state, country, time_zone}; older rows had a string.
+  const loc = persona.location;
+  const locCity = loc && typeof loc === "object" ? (loc as Record<string, unknown>).city : loc;
+  const named = findCity(locCity) ?? findCity(persona.city) ?? findCity(loc);
   if (named) return { city: named, inferred: false };
   const r = normRegion(region);
   const regional = CITIES.filter((c) => c.region === r);
