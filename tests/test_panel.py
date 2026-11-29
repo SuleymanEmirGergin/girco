@@ -7,8 +7,10 @@ import pytest
 from agent.config import Settings
 from agent.llm.panel import _Angle, _IdeaOut, _ObjOut
 from agent.llm.provider import LLM
-from agent.panel import answer_panel
+from agent.panel import answer_panel, why_rows
 from agent.twin.beliefs import ATTRS, to_json, uniform
+from agent.twin.priority import NEUTRAL, top_leads
+from agent.twin.response_model import DEFAULT_ANGLE, OfferFeatures
 from tests.test_loop import Router
 
 
@@ -54,3 +56,29 @@ async def test_panel_report_shape_and_percentages_sum_to_100(adb_conn):
     status, stored = (await (await adb_conn.execute(
         "select status, report from panel_queries where id = %s", (qid,))).fetchone())
     assert status == "done" and stored == report
+
+
+def _why(b, angle=None):
+    offer = OfferFeatures(angle=DEFAULT_ANGLE if angle is None else angle, price_z=0.0, requires_travel=False, duration_days=2)
+    return why_rows({"L": b}, offer, {"L": 5}, lambda lid, belief: 0.9)[0]
+
+
+def test_why_rows_uniform_belief_has_zero_lift():
+    r = _why(uniform())
+    assert r["fit"] == pytest.approx(0, abs=1e-9)
+    assert r["readiness"] == pytest.approx(0, abs=1e-9)
+    assert r["price"] == pytest.approx(0, abs=1e-9)
+
+
+def test_why_rows_readiness_is_lift_of_p_hot():
+    b = uniform()
+    b["readiness"] = np.array([0.05, 0.55, 0.40])
+    r = _why(b)
+    assert r["readiness"] == pytest.approx(0.1)
+    assert top_leads([r])[0][2] == NEUTRAL
+    b["readiness"] = np.array([0.2, 0.3, 0.5])
+    assert _why(b)["readiness"] == pytest.approx(0.25)
+
+
+def test_why_rows_uniform_angle_has_no_fit_and_no_zero_division():
+    assert _why(uniform(), {m: 1 for m in ATTRS["motivation"]})["fit"] == 0.0
