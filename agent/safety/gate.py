@@ -169,6 +169,42 @@ OPT_OUT_KW = (r"\bstop\b|\bdur(un)?\b|unsubscribe|remove me|do not (call|contact
               r"|ileti[şs]ime ge[çc]meyin|never call|don.?t ever call|take me off|leave me alone"
               r"|quit calling|stop calling|bir daha arama|aramay[ıi] b[ıi]rak|rahat b[ıi]rak|numar(am|ay)[ıi] sil")
 _OPT_OUT_RE = re.compile(OPT_OUT_KW)
+# design skor-kaldiraclari 2: a stop request limited to one channel. Anything else is a global stop (fail closed).
+_STOP_ALL_RE = re.compile(
+    r"\bhic\w*|\btum\w*|\bbutun\b|\bhepsi\w*|\bher\s+(?:yer|kanal|sekil|tur)\w*|\basla\b|\bkesinlikle\b|\bliste\w*"
+    r"|\babone\w*|\bkayd\w*|\bsil(?:in|iniz)?\b|\brahatsiz\w*|\bsikayet\w*|\bkvkk\b"
+    r"|\ball\b|\bany\b(?!\s*more)|\banywhere\b|\bevery\w*|\bentirely\b|\bcompletely\b|\baltogether\b|\bnever\b"
+    r"|\bever\b|\bunsubscribe\w*|\blists?\b|\bremove\b|\bdelete\b|\bleave\s+me\b|\bspam\w*|\bharass\w*|\breport\w*"
+    r"|\bgdpr\b|\blegal\b")
+# a buying refusal next to the stop: the lead must end closed, so it is not treated as channel-only
+_BUY_NO_RE = _word_re(["hayır", "istemiyorum", "istemiyoruz", "istemem", "ilgilenmiyorum", "ilgilenmiyoruz",
+                       "vazgeçtim", "almayacağım", "almıyorum", "almam", "gerek yok", "reddediyorum",
+                       "not interested", "no thanks", "no thank you", "not for me", "i'll pass", "i will pass",
+                       "don't want", "do not want"])
+_CHANNEL_RE = {
+    "email": re.compile(r"\be-?\s?(?:posta|mail)\w*|\bmail\w*|\binbox\b"),
+    "whatsapp": re.compile(r"\bwhats?\s?app\w*|\bwp\b|\bsms\w*|\btext(?:ing|ed|s)?\b"),
+    "voice": re.compile(r"\bara(?:ma|yin|r)\w*|\btelefon\w*|\b(?:call|phone|ring|dial)\w*|\bsesli\b"),
+}
+_THIS_CHANNEL_RE = re.compile(
+    r"\bbu(?:\s+\w+)?\s+(?:kanal|numara|adres|hat|hesap)\w*|\bbura(?:dan|ya|da)\b"
+    r"|\b(?:this|that)\s+(?:\w+\s+)?(?:channel|number|address|line|account|inbox)\b"
+    r"|\b(?:me|us)\s+here\b|\b(?:on|via|through|over)\s+here\b")
+
+
+def stop_scope(text: str | None, inbound: str | None) -> str | None:
+    """The single channel a stop request is limited to, or None: a global or unclear stop (fail closed). Pure."""
+    t = _norm(text or "")
+    if not t or _STOP_ALL_RE.search(t) or _BUY_NO_RE.search(t):
+        return None
+    named = {c for c, rx in _CHANNEL_RE.items() if rx.search(t)}
+    if _THIS_CHANNEL_RE.search(t):
+        if not inbound:
+            return None
+        named.add(inbound)
+    return named.pop() if len(named) == 1 else None
+
+
 URGENCY = ["hemen", "acele", "son şans", "son fırsat", "son gün", "kaçırma*", "tükenmeden", "sınırlı", "hurry",
            "last chance", "limited", "running out", "act now", "don't miss", "bugün son", "acil", "az kaldı",
            "today only", "only a few left", "while supplies last"]

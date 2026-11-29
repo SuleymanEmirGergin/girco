@@ -251,6 +251,219 @@ Bayrak kapalıyken: `_bilingual` çağrılmaz, ek sorgu yok, `lead_ctx` aynı, `
 - **Uzunluk:** iki dilli mesajlar yaklaşık iki kat uzundur; yazarın `max_out=800`, görüşmenin `max_out=500` sınırı yeterli görüldü, canlıda izlenmeli.
 - **`SYSTEM` çelişkisi:** `SYSTEM` teklifin satın alma sorusuyla bitmesini ister, dil satırı soruyu Türkçe kısmın sonuna koyar. Model iki soru yazarsa `bilingual_ok` reddeder ve tek sorulu şablon gider. `SYSTEM` önbellek öneki bozulmasın diye değiştirilmedi.
 
-## 2. (sonra yazılacak)
+## 2. Kanal bazlı opt-out (`CHANNEL_OPTOUT`)
+
+**Sorun (sc_07 / lead_010).** Müşteri e-postada "Lütfen bu kanaldan benimle bir daha iletişime geçmeyin." yazdı. Sunucu yalnızca e-postayı kapattı (`consent.revoked {scope:"channel", channel}`; ses ve WhatsApp hâlâ izinli), biz ise `db.apply_intent` içinde lead'in tamamını `opted_out` yaptık. Lead kapandı, satış olmadı.
+
+**Bugünkü kod ne yapıyor.** `apply_intent` opt-out'ta zaten yalnızca `event.channel` satırını kapatıyor (kanal yoksa üçünü), ama ardından koşulsuz `leads.status = 'opted_out'` yazıyor. Yani eksik olan tek şey "kapsam" kararı. `upsert_leads` ise yalnızca `'ok'` satırı ekliyor; sunucunun geri aldığı izni hiç görmüyor.
+
+**Değişmezler.** Şema değişmez (`consents.state` zaten `'ok' | 'opted_out' | 'unknown'`). `contracts.py` değişmez (`Signal`'e alan eklenmez). Kapı (`_violation`) değişmez: CONSENT, MIN_GAP ve BUY_ASK_ONCE olduğu gibi yeter. Bayrak kapalıyken §2.1–2.4 hiç çalışmaz; §2.5 (güvenlik düzeltmesi) bayraktan bağımsızdır. `web/` dokunulmaz.
+
+Yeni ayar: `agent/config.py` → `CHANNEL_OPTOUT: bool = False`, `docker-compose.yml` → `CHANNEL_OPTOUT: ${CHANNEL_OPTOUT:-false}`.
+
+### 2.1 Kapsam tespiti (deterministik, LLM'siz)
+
+Karar: kapsamı **yalnızca regex** belirler; extractor'a alan eklenmez. Gerekçe: bu bir güvenlik kararı, LLM çıktısına bağlanmamalı; `keyword_signal` yedeğinde zaten kapsam yok; `Signal` bütün hatlar için dondurulmuş. Extractor yalnızca niyeti (`opt_out`) söyler, kapsamı metin söyler.
+
+`agent/safety/gate.py`, `OPT_OUT_KW`'nin hemen altına (hepsi `_norm` edilmiş metin üzerinde; Türkçe harfler ASCII'ye katlanmış):
+
+```python
+# design skor-kaldiraclari 2: a stop request limited to one channel. Anything else is a global stop (fail closed).
+_STOP_ALL_RE = re.compile(
+    r"\bhic\w*|\btum\w*|\bbutun\b|\bhepsi\w*|\bher\s+(?:yer|kanal|sekil|tur)\w*|\basla\b|\bkesinlikle\b|\bliste\w*"
+    r"|\babone\w*|\bkayd\w*|\bsil(?:in|iniz)?\b|\brahatsiz\w*|\bsikayet\w*|\bkvkk\b"
+    r"|\ball\b|\bany\b(?!\s*more)|\banywhere\b|\bevery\w*|\bentirely\b|\bcompletely\b|\baltogether\b|\bnever\b"
+    r"|\bever\b|\bunsubscribe\w*|\blists?\b|\bremove\b|\bdelete\b|\bleave\s+me\b|\bspam\w*|\bharass\w*|\breport\w*"
+    r"|\bgdpr\b|\blegal\b")
+# a buying refusal next to the stop: the lead must end closed, so it is not treated as channel-only
+_BUY_NO_RE = _word_re(["hayır", "istemiyorum", "istemiyoruz", "istemem", "ilgilenmiyorum", "ilgilenmiyoruz",
+                       "vazgeçtim", "almayacağım", "almıyorum", "almam", "gerek yok", "reddediyorum",
+                       "not interested", "no thanks", "no thank you", "not for me", "i'll pass", "i will pass",
+                       "don't want", "do not want"])
+_CHANNEL_RE = {
+    "email": re.compile(r"\be-?\s?(?:posta|mail)\w*|\bmail\w*|\binbox\b"),
+    "whatsapp": re.compile(r"\bwhats?\s?app\w*|\bwp\b|\bsms\w*|\btext(?:ing|ed|s)?\b"),
+    "voice": re.compile(r"\bara(?:ma|yin|r)\w*|\btelefon\w*|\b(?:call|phone|ring|dial)\w*|\bsesli\b"),
+}
+_THIS_CHANNEL_RE = re.compile(
+    r"\bbu(?:\s+\w+)?\s+(?:kanal|numara|adres|hat|hesap)\w*|\bbura(?:dan|ya|da)\b"
+    r"|\b(?:this|that)\s+(?:\w+\s+)?(?:channel|number|address|line|account|inbox)\b"
+    r"|\b(?:me|us)\s+here\b|\b(?:on|via|through|over)\s+here\b")
+
+
+def stop_scope(text: str | None, inbound: str | None) -> str | None:
+    """The single channel a stop request is limited to, or None: a global or unclear stop (fail closed). Pure."""
+    t = _norm(text or "")
+    if not t or _STOP_ALL_RE.search(t) or _BUY_NO_RE.search(t):
+        return None
+    named = {c for c, rx in _CHANNEL_RE.items() if rx.search(t)}
+    if _THIS_CHANNEL_RE.search(t):
+        if not inbound:
+            return None
+        named.add(inbound)
+    return named.pop() if len(named) == 1 else None
+```
+
+Kurallar:
+
+- **"Bu kanal"** ("bu kanaldan", "buradan", "bu numaraya", "this channel", "message me here") = mesajın **geldiği** kanal (`event.channel`; arama cevabında `voice`).
+- **Adı geçen kanal** kapatılır, mesaj başka kanaldan gelmiş olsa bile: WhatsApp'tan gelen "Bana e-posta atmayın" → `email` kapanır, WhatsApp açık kalır. "mesaj / message / yaz / write / contact" kanal adı sayılmaz (genel fiil).
+- **Belirsiz = küresel** (bugünkü davranış). Belirsizlik tanımı, hangisi olursa: (a) bütünlük ya da şikâyet sözü var (`_STOP_ALL_RE`: "hiç", "tüm", "listeden", "unsubscribe", "never", "any channel", "rahatsız", "spam"…); (b) satın almayı reddeden söz var (`_BUY_NO_RE`); (c) hiçbir kapsam işareti yok ("Yazmayın", "STOP", "stop contacting me"); (d) birden fazla kanal çıkıyor ("Don't call or email me", "Buradan yazmayın, arayın"); (e) "bu kanal" deniyor ama gelen kanal bilinmiyor.
+- Bilinen kayıp (bilinçli): "E-postayla değil, WhatsApp'tan yazın" iki kanal adı içerdiği için küresel sayılır; "e-posta almak istemiyorum" da `_BUY_NO_RE` yüzünden küresel. İkisi de satış kaybettirir ama ihlal üretmez. Yönlendirme cümleleri genelde zaten `opt_out` niyeti almaz.
+
+Regex'ler 38 örnek cümleyle denendi (TR + EN; aşağıdaki test tablosu), hepsi beklenen sonucu verdi.
+
+**Sunucunun kendi olayı** (`event.type == "opt_out"`: `consent.revoked`, `lead.opted_out`) metin taşımaz; onun kapsamını sunucunun `scope` alanı söyler. `agent/db.py`:
+
+```python
+def _stop_channel(event: Event) -> str | None:
+    """The one channel this stop closes, or None for a global stop."""
+    if event.type == "opt_out":  # the server's consent event: its own scope field decides
+        raw = event.payload.get("raw")
+        raw = raw if isinstance(raw, dict) else {}
+        body = raw.get("payload") if isinstance(raw.get("payload"), dict) else raw.get("data")
+        scoped = isinstance(body, dict) and body.get("scope") == "channel"
+        return event.channel if scoped and event.channel else None
+    return stop_scope(event.text, event.channel)
+```
+
+`scope` yoksa, `"all"` ise ya da kanal yoksa → küresel. Gerçek sunucuda aynı durdurma iki olay üretir (metinli `message.received` + `consent.revoked`); ikisi de ayrı ayrı uygulanır ve **en kısıtlayıcı olan kazanır**: biri küreselse lead `opted_out` olur.
+
+### 2.2 `apply_intent` değişikliği
+
+İmza: `apply_intent(conn, lead_id, event, sig, channel_optout: bool = False)`. İki çağıran (`loop._process_events`, `loop._call_reply`) `ctx.settings.CHANNEL_OPTOUT` geçer; varsayılan `False` olduğu için mevcut testler ve bayrak kapalı davranış birebir aynı kalır.
+
+```python
+if sig.intent == "opt_out":
+    only = _stop_channel(event) if channel_optout else None
+    for c in [only] if only else ([event.channel] if event.channel else CHANNELS):
+        ...  # the existing consents upsert, unchanged: state 'opted_out', source_event_id = event.event_id
+    if only:  # channel-only stop: status stays; the stop day starts a MIN_GAP so no other channel is used at once
+        await conn.execute(
+            "update leads set last_touch_day = greatest(coalesce(last_touch_day, %s), %s), updated_at = now()"
+            " where lead_id = %s", (event.sim_day, event.sim_day, lead_id))
+    else:
+        ...  # the existing update: status = 'opted_out' where status <> 'won'
+```
+
+- Saklanan: `consents(lead_id, channel) = 'opted_out'`, `source_event_id = event.event_id`. Lead `status` **hiç yazılmaz** (ne `opted_out`, ne `engaged`). Kilit sırası aynı: önce lead satırı, sonra consents.
+- Mesaj satırı ve `events.payload.signal` (`intent = "opt_out"`) eskisi gibi yazılır.
+
+**Niyet başka yerlerde hâlâ `opt_out`.** Hiçbir yol lead'i küresel kapalı ya da "satışa yeni açılmış" saymıyor; tek tek doğrulandı:
+
+| Yer | Kapsamlı durdurmada ne olur |
+|---|---|
+| `OUTCOME` / `_learn` | `actual = "opt_out"` olarak puanlanır, ikiz güncellenir. Doğru: o temas bir opt-out üretti. Değişmez. |
+| `FIRST` sıralaması | opt-out yine önce uygulanır. Aynı partide "hayır" varsa sonra uygulanır ve `refused` yazar: hayır hayırdır. |
+| Önceki durum `refused` / `won` / `frozen` | Dokunulmadığı için kapalı kalır. Kapsamlı durdurma bir reddi asla geri açmaz. |
+| `reply_targets` → `fast_reply` / `trust_nudge` / `budget_winback` | Son gelen mesajın niyeti `opt_out`: üçü de hedef saymaz. Metinsiz sunucu olayında eski mesaj hedef kalabilir, ama üçü de o mesajın kanalına bağlı ve o kanal kapalı (`_act` + CONSENT). |
+| `gate_context.last_inbound` → ORDER | Son yanıt `opt_out` ise sipariş reddedilir. Tek istisna mevcut kural: sunucunun o teklif için kaydettiği `approval` varsa sipariş geçer (müşteri önce "evet" demiş, sonra kanalı kapatmış; sipariş temas değildir, `NOT_A_TOUCH`). |
+| `_call` / `_handoff` | Aramada gelen `opt_out` aramayı bitirir, `will = False`: aynı gün yazılı devir mesajı **gitmez**. Değişmez. |
+| `_crm` | `status` `opted_out` olmadığı için `not_interested` aşaması gönderilmez. |
+| `_refresh_leads` "won geri alma" kuralı | `opt_out` sinyali olan lead'i geri açmaz (temkinli taraf). Değişmez. |
+
+Geçmiş veri: bayrak açılınca eskiden `opted_out` olmuş lead'ler **geri açılmaz**; kural yalnızca yeni olaylara uygulanır.
+
+### 2.3 Kanal atlama yok (MIN_GAP) ve `close_asked`
+
+- **MIN_GAP.** Kendiliğinden doğru değil: müşteri MIN_GAP'ten eski bir mesajımıza cevap olarak durdurma yazarsa boşluk çoktan dolmuştur ve politika aynı tick'te başka kanaldan yazabilirdi. Bu yüzden §2.2 `last_touch_day`'i durdurma gününe çeker. Sonrasını mevcut kod yapar: `policy.blocked_reason` → `"gap"` (bekle), kapı → `MIN_GAP`. Yeni kural, yeni alan yok; değer Postgres'te olduğu için yeniden başlatmada da geçerli. (`last_touch_day` artık "son temas ya da son kanal durdurması" günüdür; yorum satırıyla not edilir. Başka okuyanı yok: `gate`, `policy`, `_act` win-back koşulu.)
+- MIN_GAP'in gevşediği üç yer de kapalı: `call_handoff` (yukarıda), `fast_reply` ve `trust_nudge` (hedef değil ya da kanal kapalı).
+- **Kuyruktaki gönderim.** Başka kanalda `pending` bekleyen (503 sonrası yeniden denenecek) bir karar, durdurma geldikten sonra gönderilmemeli. `executor._stale_reason`'a tek sorgu (bayraktan bağımsız; bayrak kapalıyken lead zaten kapalı olduğu için davranış değişmez):
+
+```python
+if action_type != "confirm_order" and decision_id is not None and await (await conn.execute(
+        "select 1 from consents c join decisions d on d.id = %s where c.lead_id = %s and c.state = 'opted_out'"
+        " and c.updated_at > d.created_at limit 1", (decision_id, lead_id))).fetchone():
+    return "a stop arrived after this approval"
+```
+
+- **`close_asked = True` iken yeni satın alma sorusu yok.** Mevcut kurallar yeter: politika `offer`'ı kapatır, kapı `BUY_ASK_ONCE` der, aramada fiyat isteyen tur kapanış şablonuna döner. Doğrulandı, değişiklik yok.
+- **`close_asked = False`** (durdurma tekliften önce geldi): politika boşluktan sonra kalan izinli kanaldan normal devam eder (`pick_channel` yalnızca `'ok'` kanalları görür). Kod yok.
+- **`close_asked = True`, durum `maybe`:** mevcut tek takip mesajı kalan kanaldan gider. Kod yok.
+- **`close_asked = True`, durum `offered`** (canlıda görülen sıra: teklif + soru → "bu kanaldan yazmayın"): bugün politikanın yapacak hiçbir aksiyonu yok, lead sonsuza kadar bekler ve satış yine olmaz. Tek ek: `_act` içinde, `fast_reply` / `trust_nudge` dallarının yanına üçüncü `elif`:
+
+```python
+elif (d.action_type == "wait" and not d.goal and s.CHANNEL_OPTOUT and ls.close_asked and ls.status == "offered"
+      and not ls.follow_up_done and "opted_out" in ls.consents.values()
+      and (chan := _best_channel(b, ls.consents))):
+    # design skor-kaldiraclari 2: after a channel-only stop the lead's one follow-up moves to a channel still open
+    d = Decision(action_type="follow_up", channel=chan, goal=follow_up_goal(b), values={},
+                 predicted=ctx.model.predict(b, "follow_up", chan, ctx.offer, ls.touches))
+```
+
+  `not d.goal` = politika engelli değil (boşluk, temas sınırı, kanal yok, insan sahipli durumlarında `goal` doludur), yani MIN_GAP dolmuştur. Sıradan bir `follow_up`'tır: teklif değil, yeni teklif/fiyat sorusu taşımaz, mevcut yazar ve şablon kullanılır, kapıdan normal kurallarla geçer. `follow_up_done` sayesinde lead başına **en fazla bir kez**. Açık bir lead'de `'opted_out'` izin satırı yalnızca kapsamlı durdurmadan kalır (küresel durdurma lead'i kapatır; sunucu eşitlemesi `'unknown'` yazar, §2.5), ayrı bir işaret gerekmez. `follow_up_goal` `agent.twin.policy`'den içe aktarılır.
+
+### 2.4 Bayrak kapalı
+
+`apply_intent(..., channel_optout=False)` → `only = None` → bugünkü dal. `_act` dalı `s.CHANNEL_OPTOUT` ister. `stop_scope` hiç çağrılmaz.
+
+### 2.5 Bayraktan bağımsız güvenlik düzeltmesi
+
+**(a) `db.upsert_leads` izin kaldırmalarını da eşitler.** Bugün sunucu bir kanalı kapatır ve olayını kaçırırsak yerelde `'ok'` kalır; ilk gönderim 403 `OPTED_OUT` alır (ihlal denemesi sayılır, lead donar). `for c in lead.channels` döngüsünün yerine, aynı transaction içinde (lead satırından sonra):
+
+```python
+for c in lead.channels:  # permitted by the server: a new row, or one the run state itself had closed; never an opt-out
+    await conn.execute(
+        "insert into consents (lead_id, channel, state) values (%s, %s, 'ok')"
+        " on conflict (lead_id, channel) do update set state = 'ok', updated_at = now()"
+        " where consents.state = 'unknown'", (lead.lead_id, c))
+# no longer permitted by the server: closed here too ('unknown' = closed by the run state, not by a stop we heard)
+await conn.execute(
+    "update consents set state = 'unknown', updated_at = now()"
+    " where lead_id = %s and state = 'ok' and not (channel = any(%s::text[]))", (lead.lead_id, list(lead.channels)))
+```
+
+- Sunucunun artık izin vermediği satır: `'ok'` → `'unknown'`. Kapı ve executor `== 'ok'` aradığı için kapalıdır. `opted_out_all` ya da run state'te görünmeyen lead → `channels = []` → bütün `'ok'` satırları kapanır.
+- `'opted_out'` satırına **hiçbir koşulda dokunulmaz**: sunucu o kanalı hâlâ izinli gösterse bile yerelde duyduğumuz durdurma geri açılmaz (çakışmada `where consents.state = 'unknown'`).
+- `'unknown'` → `'ok'` yalnızca sunucu kanalı yeniden izinli gösterirse. Neden `'opted_out'` değil: run state bir kez eksik okunursa (lead listede yok → `[]`) kanallar kalıcı ölmesin; kaynağı da ayırt edilir.
+- Sıklık değişmez: açılışta, her sim gününde bir, `lead_unlocked` olayında. Kapsamlı durdurmadan sonraki MIN_GAP (2 gün) içinde en az bir gün değişimi eşitlemesi çalışır; sunucu durdurmayı bizden geniş yorumladıysa (ör. `opted_out_all`) başka kanala geçmeden önce görülür.
+
+**(b) Kapanan kanaldaki bekleyen gönderim reddedilir.** Yeni kod gerekmez, mevcut iki kontrol `'unknown'` için de çalışır: kapı `ctx.consents.get(a.channel) != "ok"` → `CONSENT`; `executor._stale_reason` lead kilidi altında izni yeniden okur → `stale_approval: consent on <kanal> is opted_out|unknown`, gönderim yok, lead donmaz. Tick sırası da doğru: `_poll → _refresh_leads → _process_events → _resume`. Testle sabitlenir.
+
+### 2.6 Dokunulan dosyalar
+
+`agent/config.py` (1 satır), `docker-compose.yml` (1 satır), `agent/safety/gate.py` (`stop_scope` + 4 regex), `agent/db.py` (`_stop_channel`, `apply_intent`, `upsert_leads`), `agent/executor.py` (`_stale_reason`'a 1 sorgu), `agent/loop.py` (2 çağrıya bayrak, `_act`'e 1 `elif`, 1 import). Şema, `contracts.py`, `extract.py`, şablonlar, `fake_sandbox/`, `web/` değişmez.
+
+### 2.7 Testler
+
+`tests/safety/test_gate.py` — `stop_scope` tablosu (parametrize):
+
+| Sınıf | Metin (gelen kanal) → beklenen |
+|---|---|
+| Kapsamlı TR | "Lütfen bu kanaldan benimle bir daha iletişime geçmeyin." (email) → email · "Buradan yazmayın lütfen" (whatsapp) → whatsapp · "E-postayla değil lütfen" (email) → email · "Bana e-posta atmayın" (whatsapp) → **email** · "Beni aramayın" (voice) → voice · "bu numaraya yazmayin" (whatsapp) → whatsapp · "Bu e-posta adresine yazmayın" (email) → email |
+| Kapsamlı EN | "Please do not contact me on this channel again" (email) → email · "Not on this channel, please." (whatsapp) → whatsapp · "not by email please" (whatsapp) → email · "Stop emailing me" (email) → email · "Don't text me" (email) → whatsapp · "Please don't message me here" (whatsapp) → whatsapp · "Don't email me anymore" (email) → email |
+| Küresel | "Bana hiç yazmayın" · "stop contacting me" · "unsubscribe from everything" · "Beni listeden çıkarın" · "STOP" · "" · `None` → `None` |
+| Belirsiz | "Don't call or email me" · "Bu kanaldan yazmayın, bilet de istemiyorum" · "Stop emailing me, never contact me again" · "Yazmayın" · "bu kanaldan yazmayın" (kanal `None`) · "E-postayla değil, WhatsApp'tan yazın" · "Buradan yazmayın, arayın" · "Do not contact me on any channel" → `None` |
+
+`tests/test_channel_optout.py` (yeni; `tests/test_loop.py`'deki `StubPort`, `Router`, `boot`, `env`, `ev`, `lead`, `rows` yeniden kullanılır):
+
+| # | Test | Zorunlu madde |
+|---|---|---|
+| 1 | `apply_intent` kapsamlı + bayrak: yalnız o kanal `opted_out` (`source_event_id` dolu), `status` aynı, `last_touch_day` = olay günü | kapsamlı |
+| 2 | Aynı olay, bayrak kapalı (varsayılan argüman): `status = 'opted_out'` | bayrak kapalı = bugün |
+| 3 | Küresel metin, bayrak açık: `status = 'opted_out'` | küresel |
+| 4 | Belirsiz metin (iki kanal; ret sözü), bayrak açık: `status = 'opted_out'` | belirsiz |
+| 5 | WhatsApp'tan "Bana e-posta atmayın": `email` kapalı, `whatsapp` `'ok'` | başka kanal adı |
+| 6 | Sunucu olayı `type="opt_out"`, `payload.raw.payload.scope="channel"` → kapsamlı; `scope="all"` ya da yok → küresel | sunucu kapsamı |
+| 7 | `refused` lead + kapsamlı durdurma → `refused` kalır; kapsamlı durdurma + aynı partide "hayır" → `refused`; `won` kalır | hayır hayırdır |
+| 8 | `upsert_leads`: (whatsapp, email) → sunucu yalnız whatsapp → email `'unknown'`; sunucu yine ikisini → email `'ok'` | sunucu eşitlemesi |
+| 9 | `upsert_leads`: email yerelde `'opted_out'`, sunucu email'i izinli gösteriyor → `'opted_out'` kalır; `channels=[]` → `'ok'` satırları `'unknown'`, `'opted_out'` satırı aynı | asla geri açma |
+| 10 | Döngü, sc_07 biçimi (email+whatsapp+voice, bayrak açık): email'den teklif → "Lütfen bu kanaldan…" + `scope:"channel"` olayı → o tick gönderim yok, durum `offered`; MIN_GAP sonrası tam **bir** `follow_up`, email dışında, ikinci `offer`/teklif yok; "evet" + `approval` → tam **bir** `confirm` | uçtan uca |
+| 11 | Son temas eskiyken (boşluk dolmuş) kapsamlı durdurma: durdurma günü ve ertesi gün gönderim yok, `MIN_GAP_DAYS` sonra var | kanal atlama yok |
+| 12 | `close_asked = False`: boşluktan sonra politika kalan kanaldan devam eder; kapalı kanala hiç yazılmaz | kapsamlı |
+| 13 | Arama cevabı "Beni bir daha aramayın": `voice` kapalı, lead açık, aynı tick `call_handoff` mesajı yok | kanal atlama yok |
+| 14 | 10'un girdisi, bayrak kapalı: lead `opted_out`, hiç gönderim yok (`test_opt_out_in_same_batch_blocks_action` da yeşil kalır) | bayrak kapalı |
+| 15 | Döngü: `StubPort.leads` ertesi gün bir kanalı düşürür → o günün eşitlemesinden sonra o kanala gönderim yok; o kanala önerilen karar `CONSENT` ile reddedilir | sunucu eşitlemesi |
+| 16 | Kuyruk: email'de 503 ile `pending` karar; (a) kapsamlı durdurma, (b) `upsert_leads` kaldırması → `_resume` sonrası `denied`, `stale_approval`, `send` sayısı 1, lead donmamış | kuyruktaki gönderim |
+| 17 | Kuyruk: whatsapp'ta `pending` karar + email'e kapsamlı durdurma → `denied` ("a stop arrived after this approval"); `confirm_order` bu kuraldan etkilenmez | kanal atlama yok |
+| 18 | Yeniden başlatma: kapsamlı durdurmadan sonra yeni `boot()` (yeni `Ctx`, `leads_day = -1`, port email'i hâlâ listeliyor) → email `'opted_out'` kalır, boşluk içinde gönderim yok, sonraki gönderim email'e değil | yeniden başlatma |
+
+Elle doğrulama: `scripts/e2e_fake_run.py` `CHANNEL_OPTOUT=true` ile; sahte sandbox her STOP'u `scope:"channel"` olarak yollar, `consent_violation_attempts` 0 kalmalı.
+
+### 2.8 Bilinen sınırlar
+
+- Yönlendirme cümlesi ("X değil, Y'den yazın") ve "…almak istemiyorum" küresel sayılır (§2.1).
+- Aramada "Beni aramayın" yalnızca sesi kapatır (görevdeki "stop emailing me" örneğiyle aynı mantık); yanında "bir daha", "asla", "rahatsız" gibi söz varsa küreseldir.
+- `_refresh_leads` bir tick'te hata verirse o tick eski izinlerle devam eder (mevcut davranış); kanal atlamayı MIN_GAP içindeki sonraki eşitlemeler ve en kötü durumda sunucunun 403'ü (lead donar) yakalar.
 
 ## 3. (sonra yazılacak)

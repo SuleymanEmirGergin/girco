@@ -174,6 +174,11 @@ async def _stale_reason(conn, lead_id: str, action_type: str, source: str, req: 
             "select state from consents where lead_id = %s and channel = %s", (lead_id, channel))).fetchone()
         if not c or c[0] != "ok":
             return f"consent on {channel} is {c[0] if c else 'missing'}"
+    # a stop heard on any channel after this decision was made (design skor-kaldiraclari 2); an order is not a touch
+    if action_type != "confirm_order" and decision_id is not None and await (await conn.execute(
+            "select 1 from consents c join decisions d on d.id = %s where c.lead_id = %s and c.state = 'opted_out'"
+            " and c.updated_at > d.created_at limit 1", (decision_id, lead_id))).fetchone():
+        return "a stop arrived after this approval"
     return None
 
 
