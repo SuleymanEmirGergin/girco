@@ -5,7 +5,6 @@ import pytest
 
 from agent import db, loop
 from agent.contracts import Lead, Signal
-from agent.llm.templates import fallback_message
 from agent.llm.lint import LintOut
 from agent.llm.write import WriterOut
 from tests.test_loop import Router, StubPort, boot, env, ev, lead, rows, sure_signal  # noqa: F401 (env: fixture)
@@ -33,6 +32,21 @@ async def test_gate_context_reply_to_and_answered(adb_conn):
         "channel": "whatsapp", "intent": "question", "text": "Etkinlik nerede?", "answered": False}
     await _decision(adb_conn, status="dispatched")  # in flight counts as answered
     assert (await db.gate_context(adb_conn, "L1", 0, False)).reply_to["answered"] is True
+
+
+@pytest.mark.parametrize("goal, req, reason, want", [
+    ("fast_reply", None, "quote failed: boom", False),     # its replacement decision may still answer
+    ("fast_reply", None, "fast_reply: no answer", True),   # nothing to say: not tried again every tick
+    ("fast_reply", "{}", "dispatch failed", True),         # sent once already: never again with a new key
+    ("follow_up", "{}", "dispatch failed", False),         # other dead contacts: unchanged
+])
+async def test_dead_fast_replies_that_answer(adb_conn, goal, req, reason, want):
+    await db.upsert_leads(adb_conn, [lead("L1")])
+    await _inbound(adb_conn, "e1", "How much is it?")
+    await adb_conn.execute("insert into decisions (lead_id, sim_day, action_type, channel, goal, status, request,"
+                           " deny_reason) values ('L1', 0, 'follow_up', 'whatsapp', %s, 'dead', %s, %s)",
+                           (goal, req, reason))
+    assert (await db.reply_targets(adb_conn, ["L1"]))["L1"]["answered"] is want
 
 
 async def test_call_reply_is_not_a_reply_target(adb_conn):
@@ -73,10 +87,19 @@ def fast_rows(env):
     return rows(env.conn, "select status, channel from decisions where goal = 'fast_reply' order by id")
 
 
+ANSWER = "The venue is in the city centre."
+
+
+def answering(text=ANSWER):
+    """A writer that answers (the numberless template is never sent, design 3)."""
+    return Router(Signal=sure_signal, WriterOut=WriterOut(text=text, abstain=False),
+                  LintOut=LintOut(ok=True, violations=[]))
+
+
 @pytest.mark.parametrize("on", [True, False])
 async def test_question_after_an_offer_gets_one_fast_reply(env, on):
     port = StubPort([lead("L1", channels=("email",), lang="en")])
-    ctx, (touches, close) = await offered(env, port, on=on)
+    ctx, (touches, close) = await offered(env, port, answering(), on=on)
     port.batches = [[ev("e1", "L1", "Where is the venue?", channel="email", day=0)]]
     await loop.tick(ctx)
     await loop.tick(ctx)  # the same message is answered once
@@ -84,7 +107,7 @@ async def test_question_after_an_offer_gets_one_fast_reply(env, on):
     if not on:
         assert len(sends) == 1 and fast_rows(env) == []
         return
-    assert len(sends) == 2 and sends[1][2] == "email" and "?" not in sends[1][3]
+    assert len(sends) == 2 and sends[1][2] == "email" and sends[1][3] == ANSWER
     assert fast_rows(env) == [("done", "email")]
     assert rows(env.conn, "select touches, close_asked from leads where lead_id = 'L1'") == [(touches + 1, close)]
 
@@ -115,31 +138,68 @@ async def test_price_question_reuses_the_valid_quote(env):
 
 async def test_price_question_without_a_quote_gets_the_numberless_reply(env):
     port = StubPort([lead("L1", channels=("email",), lang="en")], quote_errors=[None, RuntimeError("boom")])
-    ctx, _ = await offered(env, port)
+    ctx, _ = await offered(env, port, answering())
     env.conn.execute("update quotes set expires_day = -1")  # no valid quote left
     port.batches = [[ev("e1", "L1", "The ticket price feels a bit high, how much is it?", channel="email", day=0)]]
     await loop.tick(ctx)
     text = port.sent_to("L1")[1][3]
-    assert text == fallback_message("fast_reply", "email", "en") and not re.search(r"\d", text)
+    assert text == ANSWER and not re.search(r"\d", text)
     assert len(port.sent_to("L1", "quote")) == 2
+    # the failed quote's dead decision does not answer the message: its replacement does
     assert fast_rows(env) == [("dead", "email"), ("done", "email")]
+
+
+async def test_price_question_while_awaiting_eligibility_creates_no_quote(env):
+    port = StubPort([lead("L1", channels=("email",), lang="en")])
+    ctx, _ = await offered(env, port, answering())
+    env.conn.execute("update quotes set expires_day = -1")  # no valid quote left
+    env.conn.execute("insert into kv (key, value) values ('eligibility_asked', '{\"L1\": 0}')"
+                     " on conflict (key) do update set value = excluded.value")
+    port.batches = [[ev("e1", "L1", "How much is the ticket?", channel="email", day=0)]]
+    await loop.tick(ctx)
+    assert port.sent_to("L1")[1][3] == ANSWER  # numberless
+    assert len(port.sent_to("L1", "quote")) == 1 and fast_rows(env) == [("done", "email")]
+
+
+async def test_the_numberless_template_spends_no_touch(env):
+    port = StubPort([lead("L1", channels=("email",), lang="en")])
+    ctx, (touches, _) = await offered(env, port)  # the default writer is down: only templates
+    port.batches = [[ev("e1", "L1", "Where is the venue?", channel="email", day=0)]]
+    await loop.tick(ctx)
+    await loop.tick(ctx)  # not retried every tick
+    assert len(port.sent_to("L1")) == 1
+    assert rows(env.conn, "select status, deny_reason from decisions where goal = 'fast_reply'") == [
+        ("dead", "fast_reply: no answer")]
+    assert rows(env.conn, "select touches from leads where lead_id = 'L1'") == [(touches,)]
+
+
+@pytest.mark.parametrize("left, close, sent", [(1, False, False), (2, False, True), (1, True, True)])
+async def test_the_last_touch_before_the_offer_is_kept(env, left, close, sent):
+    port = StubPort([lead("L1", channels=("email",), lang="en")])
+    ctx, _ = await offered(env, port, answering())
+    env.conn.execute("update leads set touches = %s, close_asked = %s where lead_id = 'L1'",
+                     (ctx.settings.MAX_TOUCHES - left, close))
+    port.batches = [[ev("e1", "L1", "Where is the venue?", channel="email", day=0)]]
+    await loop.tick(ctx)
+    assert fast_rows(env) == ([("done", "email")] if sent else [])  # not even proposed to the gate
 
 
 @pytest.mark.parametrize("written, ok", [("The venue is in the city centre.", True),
                                          ("Good question, shall I tell you more?", False),
+                                         ("Good question, shall I tell you more？", False),
                                          ("The ticket is {{price}}.", False)])  # no quote asked for: no price
 async def test_the_writer_text_is_used_only_without_a_question(env, written, ok):
-    client = Router(Signal=sure_signal, WriterOut=WriterOut(text=written, abstain=False),
-                    LintOut=LintOut(ok=True, violations=[]))
     port = StubPort([lead("L1", channels=("email",), lang="en")])
-    ctx, _ = await offered(env, port, client)
+    ctx, _ = await offered(env, port, answering(written))
     port.batches = [[ev("e1", "L1", "Where is the venue?", channel="email", day=0)]]
     await loop.tick(ctx)
-    assert port.sent_to("L1")[1][3] == (written if ok else fallback_message("fast_reply", "email", "en"))
+    sends = port.sent_to("L1")
+    # a rejected text falls back to the numberless template, which is not sent
+    assert (sends[1][3] == written) if ok else (len(sends) == 1 and fast_rows(env) == [("dead", "email")])
 
 
 @pytest.mark.parametrize("thread, want", [
-    (["Merhaba, etkinlik ne zaman?", "Is there an English session?"], "mixed"),  # sc_08: both languages used
+    (["Merhaba, etkinlik ne zaman başlıyor?", "Is there an English session for the investors?"], "mixed"),  # sc_08
     (["Merhaba, etkinlik ne zaman?", "Bilet fiyatı nedir?", "Teşekkür ederim, bekliyorum"], "tr")])
 async def test_lead_ctx_language_follows_the_thread(env, thread, want):
     port = StubPort([Lead(lead_id="L1", region="EU", channels=["email"], persona={"lang": "en"})])

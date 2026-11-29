@@ -16,7 +16,10 @@ Tarih: 29.11.2026. Mimar kararı; kodu builder subagent'lar yazar. Kaynaklar: `a
 
 ```sql
 select distinct on (m.lead_id) m.lead_id, m.id, m.channel, m.text, e.payload->'signal'->>'intent',
-  exists (select 1 from decisions d where d.lead_id = m.lead_id and d.status in ('pending','done')
+  exists (select 1 from decisions d where d.lead_id = m.lead_id
+          and (d.status in ('pending','dispatched','done')
+               or (d.goal = 'fast_reply' and d.status = 'dead'
+                   and (d.request is not null or d.deny_reason = 'fast_reply: no answer')))
           and d.action_type <> 'confirm_order' and d.created_at > m.created_at)   -- answered
 from messages m join events e on e.event_id = m.event_id
 where m.lead_id = any(%s) and m.direction = 'in' and m.decision_id is null
@@ -25,7 +28,9 @@ order by m.lead_id, m.id desc
 
 ### 1.2 "Mesaj başına tek cevap" (DB durumundan, deterministik)
 
-`answered` = o gelen mesajdan sonra oluşturulmuş, `pending` ya da `done` herhangi bir temas kararı var. Hızlı cevabın kendisi gönderilince `done` olur → aynı mesaja ikincisi kapıdan geçemez. Politikanın kendi mesajı ya da insan mesajı da "cevaplandı" sayar. Yeni gelen mesaj yeni bir hak açar; üst sınır yine `MAX_TOUCHES`.
+`answered` = o gelen mesajdan sonra oluşturulmuş, `pending` ya da `done` herhangi bir temas kararı var. Hızlı cevabın kendisi gönderilince `done` olur → aynı mesaja ikincisi kapıdan geçemez. Politikanın kendi mesajı ya da insan mesajı da "cevaplandı" sayar. Yeni gelen mesaj yeni bir hak açar; üst sınır yine `MAX_TOUCHES` (teklif öncesi bir temas ayrılır, §1.3).
+
+`answered` ayrıca `dead` kalmış hızlı cevapları da sayar (`goal='fast_reply'`): gönderime çıkmış olanı (`request` dolu; yeni anahtarla tekrar gönderilmez) ve `deny_reason='fast_reply: no answer'` olanı (§3; her tick tekrar denenmez). Teklif hatasıyla ölen karar (`request` boş, başka sebep) saymaz: yerine açılan karar cevap verebilir.
 
 ### 1.3 Koşul (gate.py)
 
@@ -38,13 +43,16 @@ def fast_reply_target(r: dict | None) -> bool:   # pure; _act de aynısını ça
         or (r["intent"] in ("maybe", "other") and ("?" in (r["text"] or "") or asks_price(r["text"] or ""))))
 ```
 
-`asks_price(text)`: `_word_re` ile küçük bir kelime listesi (fiyat, ücret, ne kadar, kaç para, pahalı, indirim, rakam, ucuz, daha uygun, price, cost, how much, expensive, discount, cheaper). `has_hedge`'in yanına konur.
+`asks_price(text)` (`_norm` metin üzerinde tek regex): Türkçe kökler ekle (`fiyat…`, `pahalı…`, `indirim…`, `ucuz…`, `ücret…` ama `ücretsiz…` değil), "kaç para", "daha uygun"; "ne kadar" yalnızca ardından birkaç kelime içinde tut/öde/ücret/fiyat gelirse ("ne kadar tutuyor", "ne kadar ödeyeceğim"; "ne kadar sürüyor" değil). İngilizce tam kelime: price(s), pricing, cost(s), "how much is/does/for/would/are", expensive, discount(s), cheap(er). "rakam" listeden çıktı. "Priceless", "costume", "How much time" fiyat sayılmaz.
+
+`has_question(text)`: `QUESTION_MARKS = ("?", "？", "؟")` (ASCII, tam genişlik, Arapça). Kapı kuralı, `fast_reply_target` ve `_text` kabulü bunu kullanır.
 
 `_violation` içinde, `handoff` satırının yanında:
 
 ```python
 fast = a.action_type == "follow_up" and a.goal == "fast_reply"
-fast_ok = fast and cfg.FAST_REPLY and fast_reply_target(ctx.reply_to) and a.channel == ctx.reply_to["channel"]
+fast_ok = (fast and cfg.FAST_REPLY and fast_reply_target(ctx.reply_to) and a.channel == ctx.reply_to["channel"]
+           and ctx.touches < cfg.MAX_TOUCHES - (0 if ctx.close_asked else 1))   # bir temas teklife ayrılır
 if not (handoff or fast_ok) and <gap>:  return "MIN_GAP", ...
 ```
 
@@ -52,8 +60,8 @@ MIN_GAP'ten hemen sonra, BUY_ASK_ONCE'tan önce:
 
 ```python
 if fast and not fast_ok:                 return "FAST_REPLY", "no unanswered question on this channel"
-if fast and (a.text is None or "?" in a.text):
-                                         return "BUY_ASK_ONCE", "a fast reply carries no question"
+if fast and a.text is None:             return "TEXT", "a fast reply needs its text"
+if fast and has_question(a.text):        return "BUY_ASK_ONCE", "a fast reply carries no question"
 if fast and PRICE_PLACEHOLDER in a.text and not <latest_quote var ve sim_day <= expires_day>:
                                          return "TEXT", "price placeholder without a valid quote"
 ```
@@ -62,6 +70,7 @@ Kural sırası: KILL, LEAD_STATE, CONSENT, TOUCH_CAP, MIN_GAP, **FAST_REPLY**, B
 
 - `no` / `opt_out` / `yes` niyeti asla hak açmaz (ilk ikisinde lead zaten kapalı; `yes` onay yoluna gider).
 - Kanal gelen mesajın kanalı olmak zorunda; CONSENT o kanalda `ok` ister (değişmedi). TOUCH_CAP aynen sayar; cevap `touches`'ı artırır ve `last_touch_day`'i bugüne çeker.
+- Temas ayırma: `close_asked=False` iken hızlı cevap yalnızca `touches < MAX_TOUCHES - 1` ise uygun (son temas tek seferlik teklife kalır); `close_asked=True` iken `touches < MAX_TOUCHES`. Uymazsa diğer uygunsuzluklar gibi boşlukta `MIN_GAP`, dışında `FAST_REPLY`.
 - `close_asked=True` iken de izinli: teklif değildir. İkinci satın alma sorusu olamaz çünkü metinde hiç `?` olamaz (kaba ama deterministik).
 - Bayrak kapalı + boşluk içinde → `MIN_GAP`. Boşluk dışında uygun olmayan `fast_reply` → `FAST_REPLY` (sıradan takip gibi geçemez).
 - Hızlı cevapta metin kapıya **yazılmış olarak** gelir (`a.text`), `_bind_check` gönderilen gövdeyi onaylı metne bağlar.
@@ -86,7 +95,7 @@ Sipariş etkisi: fiyatlı cevap `close_asked` yapmaz, satın alma sorusu sormaz.
 ```python
 r = replies.get(lead_id)
 if (d.action_type == "wait" and fast_reply_target(r) and ls.consents.get(r["channel"]) == "ok"
-        and ls.touches < ctx.settings.MAX_TOUCHES):
+        and ls.touches < ctx.settings.MAX_TOUCHES - (0 if ls.close_asked else 1)):  # §1.3 temas ayırma
     d = Decision(action_type="follow_up", channel=r["channel"], goal="fast_reply", values={}, predicted={})
 ```
 
@@ -98,7 +107,8 @@ if (d.action_type == "wait" and fast_reply_target(r) and ls.consents.get(r["chan
 
 1. `did` açılır; `asks_price` ise §2 (teklif bul ya da aç) → `wgoal`.
 2. `text = await _text(..., wgoal, ...)`; kabul şartı `_text` içinde: `?` yok; `fast_reply`'da `{{price}}` yok, `fast_reply:price`'ta var. İki denemeden sonra şablon.
-3. `_gate(ProposedAction(..., text=text))` → `_send(..., {"lead_id", "channel", "text": fill_price(text, a.quote)})`. İsteğe `quote` eklenmez.
+3. Fiyatsız cevapta metin fiyatsız şablonun kendisiyse (`_text` ile aynı hesap: `_fb(goal, …, pick_lang(lead_ctx, lang))`) kapıya ve gönderime gidilmez: karar `dead`, `deny_reason='fast_reply: no answer'`, dönüş `"dead"` (`_tally` gönderim saymaz). Cevapsız bir metne temas harcanmaz; §1.2 sayesinde tekrar denenmez. Fiyatlı şablon gerçek cevaptır, gönderilir.
+4. `_gate(ProposedAction(..., text=text))` → `_send(..., {"lead_id", "channel", "text": fill_price(text, a.quote)})`. İsteğe `quote` eklenmez.
 
 `db.load_states`: `follow_up_done` sorgusuna `and d.goal is distinct from 'fast_reply'` eklenir; yoksa hızlı cevap politikanın "maybe sonrası tek takip" hakkını yer. `_mark_silence`, `score_prediction`, `_refit` `predicted <> '{}'` süzdüğü için dokunulmaz.
 
@@ -106,7 +116,7 @@ if (d.action_type == "wait" and fast_reply_target(r) and ls.consents.get(r["chan
 
 `SYSTEM`'e eklenecek (sabit metin, önbellek öneki bozulmaz):
 
-> If goal starts with fast_reply: answer the customer's last_message directly and briefly, using only the event facts. If the facts do not answer it, say so plainly. Do not ask any question, do not use a question mark, do not ask them to buy. Never use the words guarantee, garanti, promise or söz, not even negated: say "kesinleşmiş değil / karar organizatörde" or "not certain / the organizer decides"; a meeting is a request. For goal fast_reply:price state the price once as exactly {{price}}; for goal fast_reply never mention a price or the placeholder. Write in exactly one language unless language says mixed.
+> If goal starts with fast_reply: answer the customer's last_message directly and briefly, using only the event facts. If the facts do not answer it, say so plainly. Do not ask any question, do not use a question mark, do not ask them to buy. Never use the words guarantee, garanti, promise or söz, not even negated: say "kesinleşmiş değil / karar organizatörde" or "not certain / the organizer decides"; a meeting is a request. For goal fast_reply:price state the price exactly as {{price}}, once per language part; for goal fast_reply never mention a price or the placeholder. Write in exactly one language unless the language line asks for Turkish and English.
 
 `_fb`: `goal.startswith("fast_reply")` ise `kind = goal`; `templates._kind` iki anahtarı da tanır. Şablonlar (`?` yok, rakam yok, yasaklı kelime yok):
 
@@ -119,7 +129,7 @@ if (d.action_type == "wait" and fast_reply_target(r) and ls.consents.get(r["chan
 
 Revizyon (lead oturumu, canlı kanıt): sc_08 ("Turkish-English code switching", `agent_used_both_languages`) canlıda yalnızca `tr` ile düştü. İki dil **atılmaz**; düzeltme biçimdedir: önce tam Türkçe metin, boş satır, sonra aynı mesajın tam İngilizcesi; bir cümlenin içinde dil karışmaz (lead_007'deki "I understand ... erişimini kapsıyor" gibi yarım çeviri olmaz).
 
-1. `_lead_ctx` son 5 gelen metni ve persona dilini çeker, `write.thread_lang(texts, persona_lang)` çağırır: herhangi bir metin `is_mixed` ise ya da sınıflanan metinlerde hem `tr` hem `en` varsa → `"mixed"`; değilse `dominant_lang` (çoğunluk; eşitlikte persona'nın ilk iki harfi, `tr-TR` → `tr`; yoksa `None`).
+1. `_lead_ctx` son 5 gelen metni ve persona dilini çeker, `write.thread_lang(texts, persona_lang)` çağırır (yeniden eskiye): **en son** mesaj `is_mixed` ise ya da hem `tr` hem `en` için en az bir **güçlü** mesaj varsa → `"mixed"`. Güçlü mesaj: `_classify` puanıyla o dilde en az 2 isabet ve o dil kazanıyor; tek bir "no" ya da "Thanks!" dili çevirmez. Değilse `dominant_lang` (çoğunluk; eşitlikte persona'nın ilk iki harfi, `tr-TR` → `tr`; yoksa `None`).
 2. Sonuç `lead_ctx["dominant_lang"]`'e yazılır; `pick_lang` onu döner. `"mixed"` iken yazara iki parçalı dil talimatı gider; şablon da TR + boş satır + EN olur (`fallback_message(kind, channel, "mixed")`). Fiyatlı iki dilli şablonda `{{price}}` iki kez geçer; `fill_price` hepsini doldurur.
 3. Anahtar yoksa (bayrak kapalı) eski mantık birebir: son mesaj `is_mixed` ise eski karışık talimat, değilse son mesajın dili, sonra varsayılan. `_crm`'deki çağrı etkilenmez.
 

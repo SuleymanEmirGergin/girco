@@ -32,7 +32,8 @@ from agent.llm.write import _fb, pick_lang, thread_lang, write_message
 from agent.panel import answer_panel, why_rows
 from agent.safety import gatelog
 from agent.safety.gate import (
-    PRICE_PLACEHOLDER, ApprovedAction, Denial, asks_price, check, check_text, fast_reply_target, fill_price, idem_key,
+    PRICE_PLACEHOLDER, ApprovedAction, Denial, asks_price, check, check_text, fast_reply_target, fill_price,
+    has_question, idem_key,
 )
 from agent.twin.beliefs import ATTRS, Belief, from_json, prior_for, silence_update, update
 from agent.twin.policy import CLOSED_STATUSES, Decision, PolicyConfig, channel_key, choose
@@ -531,7 +532,7 @@ async def _text(ctx: Ctx, lead_ctx: dict, goal: str, action_type: str, channel: 
             return fb
         # a fast reply asks nothing, and names the price (via the placeholder) exactly when it has a quote for it
         fast_bad = goal.startswith("fast_reply") and (
-            "?" in text or (PRICE_PLACEHOLDER in text) != (goal == "fast_reply:price"))
+            has_question(text) or (PRICE_PLACEHOLDER in text) != (goal == "fast_reply:price"))
         if not fast_bad and check_text(text) is None and (await lint_text(ctx.llm, text, ctx.policies))[0]:
             return text
     return fb
@@ -573,8 +574,13 @@ async def _fast_reply(ctx: Ctx, conn, lead_id: str, d: Decision, may_quote: bool
                     return "denied"
                 did = await db.new_decision(conn, lead_id, ctx.sim_day, d)  # that one is dead: answer without a price
     goal = "fast_reply:price" if priced else "fast_reply"
-    text = await _text(ctx, await _lead_ctx(ctx, conn, lead_id), goal, d.action_type, d.channel,
-                       await _lang(ctx, conn, lead_id))
+    lead_ctx, lang = await _lead_ctx(ctx, conn, lead_id), await _lang(ctx, conn, lead_id)
+    text = await _text(ctx, lead_ctx, goal, d.action_type, d.channel, lang)
+    if not priced and text == _fb(goal, d.action_type, d.channel, pick_lang(lead_ctx, lang)):
+        # the numberless template answers nothing: no touch for it, and reply_targets counts the message answered
+        await conn.execute("update decisions set status = 'dead', deny_reason = 'fast_reply: no answer',"
+                           " updated_at = now() where id = %s and status is null", (did,))
+        return "dead"
     a = await _gate(ctx, conn, ProposedAction(lead_id=lead_id, action_type=d.action_type, channel=d.channel,
                                               goal=d.goal, ticket_type=None, source="agent", text=text,
                                               decision_id=did))
@@ -855,7 +861,7 @@ async def _act(ctx: Ctx, conn, yes_leads: set[str], blocked: set[str], st: TickS
             continue  # the organizer answers within seconds; offering now would quote the wrong tier
         r = replies.get(lead_id)  # design 3: only where the policy waits; its own contact answers the message too
         if (d.action_type == "wait" and fast_reply_target(r) and ls.consents.get(r["channel"]) == "ok"
-                and ls.touches < ctx.settings.MAX_TOUCHES):
+                and ls.touches < ctx.settings.MAX_TOUCHES - (0 if ls.close_asked else 1)):  # one kept for the offer
             d = Decision(action_type="follow_up", channel=r["channel"], goal="fast_reply", values={}, predicted={})
         if d.action_type != "wait":
             job = _on_lead(ctx, sem, lead_id, _call, d, st) if d.channel == "voice" else _on_lead(

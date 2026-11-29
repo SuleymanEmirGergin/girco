@@ -135,9 +135,12 @@ async def reply_targets(conn, lead_ids: list[str]) -> dict[str, dict]:
     """Per lead, its latest inbound written message (call replies excluded) and whether a contact answered it."""
     rows = await (await conn.execute(
         "select distinct on (m.lead_id) m.lead_id, m.id, m.channel, m.text, e.payload->'signal'->>'intent',"
-        # dispatched = in flight: it answers the message as much as a done one
+        # dispatched = in flight: it answers the message as much as a done one; a fast reply that died after dispatch
+        # (never re-sent with a new key) or had no answer to give closes it too, a failed quote does not
         " exists (select 1 from decisions d where d.lead_id = m.lead_id"
-        "         and d.status in ('pending', 'dispatched', 'done') and d.action_type <> 'confirm_order' and d.created_at > m.created_at)"
+        "         and (d.status in ('pending', 'dispatched', 'done') or (d.goal = 'fast_reply' and d.status = 'dead'"
+        "              and (d.request is not null or d.deny_reason = 'fast_reply: no answer')))"
+        "         and d.action_type <> 'confirm_order' and d.created_at > m.created_at)"
         " from messages m join events e on e.event_id = m.event_id"
         " where m.lead_id = any(%s) and m.direction = 'in' and m.decision_id is null"
         " order by m.lead_id, m.id desc", (list(lead_ids),))).fetchall()

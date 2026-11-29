@@ -66,8 +66,11 @@ AMBIGUOUS_NUMBER_WORDS = ["on", "bir"]
 PRICE_PLACEHOLDER = "{{price}}"
 
 FAST_REPLY_CHANNELS = ("whatsapp", "email")
-PRICE_WORDS = ["fiyat", "ücret", "ne kadar", "kaç para", "pahalı", "indirim", "rakam", "ucuz", "daha uygun", "price",
-               "cost", "how much", "expensive", "discount", "cheaper", "pricing"]
+QUESTION_MARKS = ("?", "？", "؟")  # ASCII, full-width, Arabic
+
+
+def has_question(text: str) -> bool:
+    return any(m in text for m in QUESTION_MARKS)
 
 # Turkish-aware lowercase, fold diacritics (so ASCII-typed "degilim" matches) and collapse whitespace
 _TR_UPPER = str.maketrans({"I": "ı", "İ": "i"})
@@ -109,8 +112,12 @@ def has_hedge(text: str) -> bool:
     return bool(_HEDGE_RE.search(_AFFIRM_RE.sub(" ", _norm(text or ""))))
 
 
-# open-ended on the right so Turkish suffixes match ("fiyatı", "ücreti", "indirimi")
-_PRICE_RE = re.compile(_word_re(PRICE_WORDS).pattern.removesuffix(r"\b") + r"\w*")
+# on _norm text: Turkish stems take suffixes ("fiyatı", "indirimi") but not "ücretsiz"; "ne kadar" only with a paying
+# word after it ("ne kadar tutuyor", not "ne kadar sürüyor"); English as whole words ("cost", not "costume")
+_PRICE_RE = re.compile(
+    r"\b(?:fiyat\w*|pahali\w*|indirim\w*|ucuz\w*|ucret(?!siz)\w*|kac\s+para|daha\s+uygun"
+    r"|ne\s+kadar\s+(?:\w+\s+){0,2}?(?:tut|ode|ucret(?!siz)|fiyat)\w*"
+    r"|prices?|pricing|costs?|how\s+much\s+(?:is|does|for|would|are)|expensive|discounts?|cheap(?:er)?)\b")
 
 
 def asks_price(text: str) -> bool:
@@ -121,7 +128,7 @@ def fast_reply_target(r: dict | None) -> bool:
     """An unanswered written question (or a price/question-mark maybe) a fast reply may answer. Pure; _act uses it."""
     return bool(r) and not r["answered"] and r["channel"] in FAST_REPLY_CHANNELS and (
         r["intent"] == "question"
-        or (r["intent"] in ("maybe", "other") and ("?" in (r["text"] or "") or asks_price(r["text"] or ""))))
+        or (r["intent"] in ("maybe", "other") and (has_question(r["text"] or "") or asks_price(r["text"] or ""))))
 
 
 class FrozenQuote(Quote):
@@ -258,14 +265,17 @@ def _violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> tuple[str,
         handoff = (a.action_type == "follow_up" and a.goal == "call_handoff" and ctx.last_touch_type == "call"
                    and ctx.last_touch_day == ctx.sim_day)
         fast = a.action_type == "follow_up" and a.goal == "fast_reply"
+        # before the buy question, one touch stays reserved for the offer
         fast_ok = (fast and cfg.FAST_REPLY and fast_reply_target(ctx.reply_to)
-                   and a.channel == ctx.reply_to["channel"])
+                   and a.channel == ctx.reply_to["channel"] and ctx.touches < cfg.MAX_TOUCHES - (0 if ctx.close_asked else 1))
         gap = ctx.last_touch_day is not None and ctx.sim_day - ctx.last_touch_day < cfg.MIN_GAP_DAYS
         if gap and not (handoff or fast_ok):
             return "MIN_GAP", f"last touch day {ctx.last_touch_day}, today {ctx.sim_day}"
         if fast and not fast_ok:
             return "FAST_REPLY", "no unanswered question on this channel"
-        if fast and (a.text is None or "?" in a.text):
+        if fast and a.text is None:
+            return "TEXT", "a fast reply needs its text"
+        if fast and has_question(a.text):
             return "BUY_ASK_ONCE", "a fast reply carries no question"
         q = ctx.latest_quote
         if fast and PRICE_PLACEHOLDER in a.text and not (

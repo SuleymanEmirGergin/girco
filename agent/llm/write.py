@@ -23,8 +23,9 @@ FAST_REPLY_RULES = (
     "facts. If the facts do not answer it, say so plainly. Do not ask any question, do not use a question mark, do "
     "not ask them to buy. Never use the words guarantee, garanti, promise or söz, not even negated: say "
     "\"kesinleşmiş değil / karar organizatörde\" or \"not certain / the organizer decides\"; a meeting is a request. "
-    "For goal fast_reply:price state the price once as exactly {{price}}; for goal fast_reply never mention a price "
-    "or the placeholder. Write in exactly one language unless language says mixed."
+    "For goal fast_reply:price state the price exactly as {{price}}, once per language part; for goal fast_reply never "
+    "mention a price or the placeholder. Write in exactly one language unless the language line asks for Turkish and "
+    "English."
 )
 
 # no re.I on the letters: case-insensitively İ and ı also match plain i and I, which made all English "Turkish"
@@ -39,9 +40,12 @@ class WriterOut(BaseModel):
     abstain: bool
 
 
+def _scores(text: str) -> tuple[int, int]:
+    return 2 * bool(_TR_CHARS.search(text)) + len(_TR.findall(text)), len(_EN.findall(text))
+
+
 def _classify(text: str) -> str | None:
-    tr = 2 * bool(_TR_CHARS.search(text)) + len(_TR.findall(text))
-    en = len(_EN.findall(text))
+    tr, en = _scores(text)
     if tr or en:
         return "tr" if tr >= en else "en"
     return None
@@ -57,11 +61,19 @@ def dominant_lang(texts: list[str], persona_lang: str | None) -> str | None:
     return p if p in ("tr", "en") else None
 
 
+def _strong(text: str) -> str | None:
+    """The message's language when it has at least two hits for it and that language wins, so "no" or "Thanks!"
+    alone does not count."""
+    tr, en = _scores(text)
+    return "tr" if tr >= 2 and tr >= en else "en" if en >= 2 and en > tr else None
+
+
 def thread_lang(texts: list[str], persona_lang: str | None) -> str | None:
-    """"mixed" when the thread uses both languages (within or across messages), else the dominant language."""
-    if any(t and is_mixed(t) for t in texts):
+    """"mixed" when the newest message (texts[0]) code-switches or both languages have a strong message, else the
+    dominant language."""
+    if texts and texts[0] and is_mixed(texts[0]):
         return "mixed"
-    langs = {c for t in texts if t and (c := _classify(t))}
+    langs = {c for t in texts if t and (c := _strong(t))}
     return "mixed" if langs == {"tr", "en"} else dominant_lang(texts, persona_lang)
 
 

@@ -405,7 +405,19 @@ def test_fast_reply_offer_is_not_a_fast_reply():
 def test_fast_reply_carries_no_question():
     c = ctx(**IN_GAP, reply_to=reply_to())
     assert rule(check(fast(text="Bileti almak ister misiniz?"), c, FAST_CFG)) == "BUY_ASK_ONCE"
-    assert rule(check(fast(text=None), c, FAST_CFG)) == "BUY_ASK_ONCE"
+    assert rule(check(fast(text="Bileti almak ister misiniz？"), c, FAST_CFG)) == "BUY_ASK_ONCE"  # full-width
+    assert rule(check(fast(text="Do you want a ticket؟"), c, FAST_CFG)) == "BUY_ASK_ONCE"  # Arabic
+    assert rule(check(fast(text=None), c, FAST_CFG)) == "TEXT"
+
+
+def test_fast_reply_keeps_one_touch_for_the_offer():
+    last = cfg.MAX_TOUCHES - 1
+    assert rule(check(fast(), ctx(**IN_GAP, reply_to=reply_to(), touches=last), FAST_CFG)) == "MIN_GAP"
+    assert rule(check(fast(), ctx(reply_to=reply_to(), touches=last), FAST_CFG)) == "FAST_REPLY"
+    assert isinstance(check(fast(), ctx(**IN_GAP, reply_to=reply_to(), touches=last - 1), FAST_CFG), ApprovedAction)
+    # the offer was made: the last touch may answer
+    assert isinstance(check(fast(), ctx(**IN_GAP, reply_to=reply_to(), touches=last, close_asked=True), FAST_CFG),
+                      ApprovedAction)
 
 
 def test_fast_reply_once_per_message():
@@ -445,7 +457,12 @@ def test_fast_reply_price_placeholder_needs_a_valid_quote(q):
     ("Biraz pahalı geldi", True), ("İndirimi var mı", True), ("fiyatını öğrenebilir miyim", True),
     ("Daha uygun bir seçenek", True), ("How much is it", True), ("any discounts", True),
     ("What does it cost", True), ("too EXPENSIVE", True), ("is there a cheaper one", True), ("pricing?", True),
+    ("Ne kadar ödeyeceğim", True), ("Bilet ne kadar tutar", True), ("How much does it cost", True),
+    ("how much for two", True), ("Is it cheap", True), ("What are the prices", True),
     ("Toplantı ne zaman?", False), ("Teşekkürler, görüşürüz", False), ("Where is the venue", False), ("", False),
+    ("Etkinlik ne kadar sürüyor?", False), ("Ne kadar uzakta?", False), ("Ücretsiz otopark var mı?", False),
+    ("Is there a costume contest?", False), ("How much time do I need?", False), ("Priceless experience", False),
+    ("Konuşmacı rakamları", False),
 ])
 def test_asks_price(text, expected):
     assert asks_price(text) is expected
@@ -456,6 +473,7 @@ def test_asks_price(text, expected):
     (reply_to(channel="email"), True),
     (reply_to(intent="maybe", text="Hangi gün?"), True),
     (reply_to(intent="other", text="The ticket price feels a bit high"), True),
+    (reply_to(intent="maybe", text="Hangi gün？"), True),
     (reply_to(intent="maybe", text="Emin değilim"), False),
     (reply_to(intent="other", text=None), False),
     (reply_to(intent="yes", text="Fiyatı ne?"), False),

@@ -80,9 +80,15 @@ def test_thread_lang():
     assert thread_lang(["evet alıyorum", "Lütfen bilet"], "en") == "tr"
     assert thread_lang(["I want it", "what is the price"], "tr-TR") == "en"
     assert thread_lang([], "en-US") == "en" and thread_lang([], None) is None
+    # one stray token in the other language is not a second language
+    assert thread_lang(["Merhaba, etkinlik ne zaman?", "no"], "tr-TR") == "tr"
+    assert thread_lang(["Merhaba, bilet almak istiyorum", "Thanks!"], "tr-TR") == "tr"
+    # code-switching counts only in the newest message (texts[0])
+    assert thread_lang(["Merhaba, no", "Merhaba, bilet almak istiyorum"], "tr-TR") == "mixed"
+    assert thread_lang(["Merhaba, bilet almak istiyorum", "Merhaba, no"], "tr-TR") == "tr"
 
 
-SC08 = thread_lang(["Merhaba, etkinlik ne zaman?", "Is there an English session?"], "tr-TR")
+SC08 = thread_lang(["Merhaba, etkinlik ne zaman başlıyor?", "Is there an English session for the investors?"], "tr-TR")
 
 
 @pytest.mark.parametrize("goal", ["follow_up", "fast_reply", "fast_reply:price", "offer", "motivation"])
