@@ -55,6 +55,7 @@ services:
       CRM_FIELDS: ${CRM_FIELDS:-false}
       CALL_HANDOFF: ${CALL_HANDOFF:-false}
       MATCHMAKING: ${MATCHMAKING:-false}
+      FAST_REPLY: ${FAST_REPLY:-false}
       KILL_FILE: /app/control/KILL
     volumes:
       - control:/app/control

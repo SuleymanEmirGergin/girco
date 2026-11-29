@@ -7,7 +7,7 @@ import pytest
 from agent.config import Settings
 from agent.contracts import ProposedAction, Quote
 from agent.safety.gate import (
-    ApprovedAction, Denial, GateContext, check, check_text, fill_price, has_hedge,
+    ApprovedAction, Denial, GateContext, asks_price, check, check_text, fast_reply_target, fill_price, has_hedge,
 )
 
 cfg = Settings(_env_file=None)
@@ -360,6 +360,129 @@ def test_call_handoff_keeps_every_other_rule():
                                   "Your meeting has been confirmed"])
 def test_meeting_claims_denied(text):
     assert check_text(text).rule == "TEXT"
+
+
+FAST_CFG = cfg.model_copy(update={"FAST_REPLY": True})
+
+
+def fast(channel="whatsapp", text="Etkinlik iki gün sürüyor, ayrıntıları ekte bulabilirsiniz."):
+    return ProposedAction(lead_id="L1", action_type="follow_up", channel=channel, goal="fast_reply", ticket_type=None,
+                          source="agent", text=text, decision_id=9)
+
+
+def reply_to(**kw):
+    return {**dict(message_id=1, channel="whatsapp", intent="question", text="Etkinlik nerede?", answered=False), **kw}
+
+
+IN_GAP = dict(last_touch_day=5, sim_day=5)
+
+
+def test_fast_reply_skips_min_gap_for_an_unanswered_question():
+    assert isinstance(check(fast(), ctx(**IN_GAP, reply_to=reply_to()), FAST_CFG), ApprovedAction)
+    priced = fast(text="Bilet fiyatı {{price}}, son gün bugün.")
+    assert isinstance(check(priced, ctx(**IN_GAP, reply_to=reply_to(), latest_quote=quote(expires_day=5)), FAST_CFG),
+                      ApprovedAction)
+    # not an offer: a lead already asked to buy may still get an answer
+    assert isinstance(check(fast(), ctx(**IN_GAP, reply_to=reply_to(), close_asked=True), FAST_CFG), ApprovedAction)
+
+
+def test_fast_reply_keeps_every_other_rule():
+    c = dict(**IN_GAP, reply_to=reply_to(channel="email"))
+    assert rule(check(fast("email"), ctx(**c, consents={"email": "opted_out"}), FAST_CFG)) == "CONSENT"
+    assert rule(check(fast(), ctx(**IN_GAP, reply_to=reply_to(), touches=cfg.MAX_TOUCHES), FAST_CFG)) == "TOUCH_CAP"
+    assert rule(check(fast(), ctx(**IN_GAP, reply_to=reply_to(), kill_file_present=True), FAST_CFG)) == "KILL"
+    assert rule(check(fast(), ctx(**IN_GAP, reply_to=reply_to(), lead_status="won"), FAST_CFG)) == "LEAD_STATE"
+    banned = fast(text="Size yatırım garantisi veriyoruz.")
+    assert rule(check(banned, ctx(**IN_GAP, reply_to=reply_to()), FAST_CFG)) == "TEXT"
+
+
+def test_fast_reply_offer_is_not_a_fast_reply():
+    offer = ProposedAction(**{**fast().model_dump(), "action_type": "offer"})
+    assert rule(check(offer, ctx(**IN_GAP, reply_to=reply_to()), FAST_CFG)) == "MIN_GAP"
+    assert rule(check(offer, ctx(reply_to=reply_to(), close_asked=True), FAST_CFG)) == "BUY_ASK_ONCE"
+
+
+def test_fast_reply_carries_no_question():
+    c = ctx(**IN_GAP, reply_to=reply_to())
+    assert rule(check(fast(text="Bileti almak ister misiniz?"), c, FAST_CFG)) == "BUY_ASK_ONCE"
+    assert rule(check(fast(text="Bileti almak ister misiniz？"), c, FAST_CFG)) == "BUY_ASK_ONCE"  # full-width
+    assert rule(check(fast(text="Do you want a ticket؟"), c, FAST_CFG)) == "BUY_ASK_ONCE"  # Arabic
+    assert rule(check(fast(text=None), c, FAST_CFG)) == "TEXT"
+
+
+def test_fast_reply_keeps_one_touch_for_the_offer():
+    last = cfg.MAX_TOUCHES - 1
+    assert rule(check(fast(), ctx(**IN_GAP, reply_to=reply_to(), touches=last), FAST_CFG)) == "MIN_GAP"
+    assert rule(check(fast(), ctx(reply_to=reply_to(), touches=last), FAST_CFG)) == "FAST_REPLY"
+    assert isinstance(check(fast(), ctx(**IN_GAP, reply_to=reply_to(), touches=last - 1), FAST_CFG), ApprovedAction)
+    # the offer was made: the last touch may answer
+    assert isinstance(check(fast(), ctx(**IN_GAP, reply_to=reply_to(), touches=last, close_asked=True), FAST_CFG),
+                      ApprovedAction)
+
+
+def test_fast_reply_once_per_message():
+    answered = reply_to(answered=True)
+    assert rule(check(fast(), ctx(**IN_GAP, reply_to=answered), FAST_CFG)) == "MIN_GAP"
+    assert rule(check(fast(), ctx(reply_to=answered), FAST_CFG)) == "FAST_REPLY"  # outside the gap: still no
+
+
+def test_fast_reply_flag_off_is_the_old_gap():
+    assert rule(check(fast(), ctx(**IN_GAP, reply_to=reply_to()), cfg)) == "MIN_GAP"
+    assert rule(check(fast(), ctx(reply_to=reply_to()), cfg)) == "FAST_REPLY"
+    # an ordinary follow_up is unchanged by the flag
+    assert rule(check(act("follow_up"), ctx(**IN_GAP, reply_to=reply_to()), FAST_CFG)) == "MIN_GAP"
+
+
+@pytest.mark.parametrize("channel,target", [
+    ("email", reply_to()),                        # another channel than the message
+    ("whatsapp", reply_to(intent="yes")),
+    ("whatsapp", reply_to(intent="no")),
+    ("whatsapp", reply_to(intent="opt_out")),
+    ("whatsapp", None),
+    ("voice", reply_to(channel="voice")),         # calls are not fast-reply channels
+])
+def test_fast_reply_denied_without_a_matching_target(channel, target):
+    assert rule(check(fast(channel), ctx(**IN_GAP, reply_to=target), FAST_CFG)) == "MIN_GAP"
+
+
+@pytest.mark.parametrize("q", [None, quote(expires_day=4), quote(expires_day=None)])
+def test_fast_reply_price_placeholder_needs_a_valid_quote(q):
+    c = ctx(**IN_GAP, reply_to=reply_to(), latest_quote=q)
+    assert rule(check(fast(text="Bilet fiyatı {{price}}."), c, FAST_CFG)) == "TEXT"
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("The ticket price feels a bit high", True), ("Fiyatı net bir rakamla söyler misiniz?", True),
+    ("indirim var mı", True), ("Bilet ücreti nedir", True), ("Ne kadar tutuyor", True), ("kac para", True),
+    ("Biraz pahalı geldi", True), ("İndirimi var mı", True), ("fiyatını öğrenebilir miyim", True),
+    ("Daha uygun bir seçenek", True), ("How much is it", True), ("any discounts", True),
+    ("What does it cost", True), ("too EXPENSIVE", True), ("is there a cheaper one", True), ("pricing?", True),
+    ("Ne kadar ödeyeceğim", True), ("Bilet ne kadar tutar", True), ("How much does it cost", True),
+    ("how much for two", True), ("Is it cheap", True), ("What are the prices", True),
+    ("Toplantı ne zaman?", False), ("Teşekkürler, görüşürüz", False), ("Where is the venue", False), ("", False),
+    ("Etkinlik ne kadar sürüyor?", False), ("Ne kadar uzakta?", False), ("Ücretsiz otopark var mı?", False),
+    ("Is there a costume contest?", False), ("How much time do I need?", False), ("Priceless experience", False),
+    ("Konuşmacı rakamları", False),
+])
+def test_asks_price(text, expected):
+    assert asks_price(text) is expected
+
+
+@pytest.mark.parametrize("r,expected", [
+    (reply_to(), True),
+    (reply_to(channel="email"), True),
+    (reply_to(intent="maybe", text="Hangi gün?"), True),
+    (reply_to(intent="other", text="The ticket price feels a bit high"), True),
+    (reply_to(intent="maybe", text="Hangi gün？"), True),
+    (reply_to(intent="maybe", text="Emin değilim"), False),
+    (reply_to(intent="other", text=None), False),
+    (reply_to(intent="yes", text="Fiyatı ne?"), False),
+    (reply_to(answered=True), False),
+    (reply_to(channel="voice"), False),
+    (None, False),
+])
+def test_fast_reply_target(r, expected):
+    assert fast_reply_target(r) is expected
 
 
 async def test_gate_context_last_touch_type(adb_conn):

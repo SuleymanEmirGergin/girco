@@ -70,7 +70,8 @@ async def load_states(conn, sim_day: int) -> dict[str, tuple[Belief, LeadState]]
         " coalesce((select jsonb_object_agg(channel, state) from consents c where c.lead_id = l.lead_id), '{}'),"
         " exists (select 1 from quotes q where q.lead_id = l.lead_id and q.expires_day >= %s),"
         " exists (select 1 from decisions d where d.lead_id = l.lead_id and d.status = 'done'"
-        "         and (d.action_type = 'follow_up' or d.goal like 'follow_up:%%'))"
+        "         and (d.action_type = 'follow_up' or d.goal like 'follow_up:%%')"
+        "         and d.goal is distinct from 'fast_reply')"
         " from leads l order by l.lead_id", (sim_day,))).fetchall()
     out = {}
     for lid, region, persona, status, owner, touches, close, last, beliefs, consents, has_q, fu in rows:
@@ -126,7 +127,24 @@ async def gate_context(conn, lead_id: str, sim_day: int, kill: bool) -> GateCont
     return GateContext(lead_status=lead[0], owner=lead[1], consents=consents, touches=lead[2], last_touch_day=lead[3],
                        close_asked=lead[4], sim_day=sim_day, order_exists=order is not None, latest_quote=quote,
                        last_inbound=inbound, kill_file_present=kill, latest_quote_at=quote_at,
-                       approval_id=appr[1] if appr else None, last_touch_type=last[0] if last else None)
+                       approval_id=appr[1] if appr else None, last_touch_type=last[0] if last else None,
+                       reply_to=(await reply_targets(conn, [lead_id])).get(lead_id))
+
+
+async def reply_targets(conn, lead_ids: list[str]) -> dict[str, dict]:
+    """Per lead, its latest inbound written message (call replies excluded) and whether a contact answered it."""
+    rows = await (await conn.execute(
+        "select distinct on (m.lead_id) m.lead_id, m.id, m.channel, m.text, e.payload->'signal'->>'intent',"
+        # dispatched = in flight: it answers the message as much as a done one; a fast reply that died after dispatch
+        # (never re-sent with a new key) or had no answer to give closes it too, a failed quote does not
+        " exists (select 1 from decisions d where d.lead_id = m.lead_id"
+        "         and (d.status in ('pending', 'dispatched', 'done') or (d.goal = 'fast_reply' and d.status = 'dead'"
+        "              and (d.request is not null or d.deny_reason = 'fast_reply: no answer')))"
+        "         and d.action_type <> 'confirm_order' and d.created_at > m.created_at)"
+        " from messages m join events e on e.event_id = m.event_id"
+        " where m.lead_id = any(%s) and m.direction = 'in' and m.decision_id is null"
+        " order by m.lead_id, m.id desc", (list(lead_ids),))).fetchall()
+    return {r[0]: {"message_id": r[1], "channel": r[2], "text": r[3], "intent": r[4], "answered": r[5]} for r in rows}
 
 
 async def approval_for(conn, lead_id: str, quote_id: str) -> tuple[str, str, object] | None:
