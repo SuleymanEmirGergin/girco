@@ -92,6 +92,12 @@ _T = {
                        "There is an option within the budget you mentioned that we had not shown you: {tier}, "
                        "currently {{price}}. If you would like to go ahead, replying 'yes' is enough. If not, there "
                        "is no need to answer and we will not write about this again."),
+    "budget_answer": ("Merhaba, bütçenizle ilgili yazdığınızı dikkate aldık. Size daha önce göstermediğimiz, daha "
+                      "uygun bir seçeneğimiz var: {tier}, güncel fiyatı {{price}}. İsterseniz 'evet' yazmanız "
+                      "yeterli. Karar sizin; yanıt vermenize gerek yok.",
+                      "Hi, we have taken on board what you wrote about your budget. There is a more affordable "
+                      "option we had not shown you: {tier}, currently {{price}}. If you would like to go ahead, "
+                      "replying 'yes' is enough. The decision is yours; there is no need to reply."),
     # design satis-sonrasi: fixed service texts for a won lead, no price, no buy question, no travel word
     "post_sale_confirm": ("Merhaba, bilet siparişiniz onaylandı, teşekkür ederiz. Bundan sonra size satış amaçlı "
                           "yazmayacağız. Etkinliğe hazırlanırken aklınıza takılan konuları buradan yazabilirsiniz, "
@@ -125,8 +131,8 @@ def _kind(goal: str) -> str:
     if goal in ATTRS:
         return "ask"
     if goal in ("human", "confirm", "call_handoff", "fast_reply", "fast_reply:price", "fast_reply:budget",
-                "fast_reply:budget_none", "trust_nudge", "budget_winback", "post_sale_confirm", "post_sale_call",
-                "post_sale_follow_up"):
+                "fast_reply:budget_none", "trust_nudge", "budget_winback", "budget_answer", "post_sale_confirm",
+                "post_sale_call", "post_sale_follow_up"):
         return goal
     if goal == "offer" or goal in ATTRS["motivation"]:  # offer angle
         return "offer"

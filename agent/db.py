@@ -1,4 +1,6 @@
 """Postgres access for the tick loop. Every function takes an autocommit psycopg AsyncConnection."""
+from decimal import Decimal
+
 import psycopg
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
@@ -7,7 +9,10 @@ from agent import memory
 from agent.config import Settings
 from agent.contracts import Event, Lead, Quote, Signal
 from agent.safety import gatelog
-from agent.safety.gate import _BUY_NO_RE, CLOSED_STATES, ONCE_GOALS, POST_SALE_GOALS, GateContext, _norm, stop_scope
+from agent.memory import budget_from
+from agent.safety.gate import (
+    _BUY_NO_RE, CLOSED_STATES, ONCE_GOALS, POST_SALE_GOALS, GateContext, _norm, over_budget, stop_scope,
+)
 from agent.twin.beliefs import Belief, entropy, from_json, prior_for, to_json
 from agent.twin.policy import Decision, LeadState
 from agent.twin.response_model import brier
@@ -141,7 +146,27 @@ async def gate_context(conn, lead_id: str, sim_day: int, kill: bool) -> GateCont
                        last_inbound=inbound, kill_file_present=kill, latest_quote_at=quote_at,
                        approval_id=appr[1] if appr else None, last_touch_type=last[0] if last else None,
                        reply_to=(await reply_targets(conn, [lead_id])).get(lead_id), used_goals=used,
-                       budget_usd=(await memory.lead_memory(conn, lead_id))["budget_usd"])
+                       budget_usd=(await memory.lead_memory(conn, lead_id))["budget_usd"],
+                       budget_cap=await budget_cap(conn, lead_id))
+
+
+async def budget_cap(conn, lead_id: str) -> Decimal | None:
+    """BUDGET_ALL: the highest price this lead may be told. The lowest of: its latest stated budget (as
+    memory.lead_memory reads it) and, for each inbound message newer than that statement that calls the price over
+    budget (gate.over_budget), one cent below the lead's latest quote older than that message. None if neither."""
+    caps = []
+    for text, at in await (await conn.execute(
+            "select text, created_at from messages where lead_id = %s and direction = 'in' order by id desc limit 50",
+            (lead_id,))).fetchall():
+        if over_budget(text):
+            q = await (await conn.execute("select price from quotes where lead_id = %s and created_at < %s"
+                                          " order by created_at desc limit 1", (lead_id, at))).fetchone()
+            if q:
+                caps.append(Decimal(str(q[0])) - Decimal("0.01"))
+        if (b := budget_from(text or "")) is not None:
+            caps.append(Decimal(str(b)))
+            break  # a stated amount, raised or lowered, replaces the older implicit caps
+    return min(caps, default=None)
 
 
 async def once_used(conn) -> dict[str, set[str]]:

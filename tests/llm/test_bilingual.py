@@ -146,7 +146,7 @@ def test_without_dominant_lang_the_prompt_is_unchanged():  # flag off: the old p
 # 4. fallback path --------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("goal", ["follow_up", "fast_reply", "fast_reply:price", "motivation", "trust_nudge",
-                                  "budget_winback", "human"])
+                                  "budget_winback", "budget_answer", "human"])
 @pytest.mark.parametrize("ch", CHANNELS)
 def test_bilingual_fallback_is_the_mixed_one_outside_offers(goal, ch):
     t = fallback_message(goal, ch, "bilingual")
