@@ -718,7 +718,11 @@ async def _no_answer(conn, decision_id: int, reason: str = "fast_reply: no answe
 
 async def _trust_nudge(ctx: Ctx, conn, lead_id: str, d: Decision, may_quote: bool) -> str:
     """Design daha-cok-satis 3: one question-free answer to the lead's positive message, with the price of a valid
-    quote (re-quoted the usual way if it expired) and how to go ahead."""
+    quote (re-quoted the usual way if it expired) and how to go ahead. Never a price above a stated budget: no
+    decision then (the gate denies it too)."""
+    q, b = await db.latest_quote(conn, lead_id), (await memory.lead_memory(conn, lead_id))["budget_usd"]
+    if q and b is not None and Decimal(str(q[0].price)) > Decimal(str(b)):
+        return "wait"
     did = await db.new_decision(conn, lead_id, ctx.sim_day, d)
     if not await _valid_quote(ctx, conn, lead_id) and (
             not may_quote or await _new_quote(ctx, conn, lead_id, did) is None):
@@ -1063,7 +1067,7 @@ async def _act(ctx: Ctx, conn, yes_leads: set[str], blocked: set[str], st: TickS
         if d.action_type == "offer" and lead_id in waiting:
             continue  # the organizer answers within seconds; offering now would quote the wrong tier
         r = replies.get(lead_id)  # design 3: only where the policy waits; its own contact answers the message too
-        if (d.action_type == "wait" and fast_reply_target(r, ctx.settings.BUDGET_TIER)
+        if (d.action_type == "wait" and ctx.settings.FAST_REPLY and fast_reply_target(r, ctx.settings.BUDGET_TIER)
                 and ls.consents.get(r["channel"]) == "ok"
                 and ls.touches < ctx.settings.MAX_TOUCHES - (0 if ls.close_asked else 1)):  # one kept for the offer
             if lead_id in waiting and ctx.settings.BUDGET_TIER and budget_from(r["text"] or "") is not None:

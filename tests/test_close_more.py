@@ -9,7 +9,7 @@ import re  # noqa: E402
 import pytest  # noqa: E402
 
 from agent import db, loop  # noqa: E402
-from agent.contracts import Lead, ProposedAction, Quote, Signal  # noqa: E402
+from agent.contracts import Lead, ProposedAction, Quote, SandboxRetryable, Signal  # noqa: E402
 from agent.safety.gate import price_text  # noqa: E402
 from agent.sandbox.client import DEAL_STAGE  # noqa: E402
 from agent.twin.policy import Decision  # noqa: E402
@@ -149,6 +149,47 @@ async def test_no_winback(env, block):
         flags(ctx, nudge=True)
     await ticks(ctx, port, day=2)
     assert len(port.sent_to("L1")) == 1 and goal_rows(env, "budget_winback") == [] and port.quotes() == ["pass_founder"]
+
+
+@pytest.mark.parametrize("restart", [False, True])
+async def test_a_fresh_no_stops_a_pending_winback(env, restart):
+    """A win-back send that failed (503) or was cut by a crash is not resumed once the lead has written again."""
+    ctx, port = await refused(env)
+    port.send_errors = [SandboxRetryable(503, "busy")]
+    await ticks(ctx, port, n=1, day=2)
+    assert goal_rows(env, "budget_winback") == [("pending", "503: busy")] and len(port.sent_to("L1")) == 2
+    env.conn.execute("update decisions set next_attempt_at = now() where status = 'pending'")  # backoff elapsed
+    if restart:  # a fresh process resumes the outbox
+        ctx = await boot(env, port, Router(Signal=signal))
+        flags(ctx, winback=True)
+        ctx.sim_day = 2
+    await say(ctx, port, REFUSALS[2], "e9")  # applied before the outbox resumes
+    await ticks(ctx, port, n=2, day=3)
+    assert len(port.sent_to("L1")) == 2  # the failed try only
+    assert goal_rows(env, "budget_winback") == [("denied", "stale_approval: lead is refused")]
+    assert status(env) == "refused"
+
+
+@pytest.mark.parametrize("flag", ["nudge", "winback"])
+async def test_a_new_flag_alone_makes_no_fast_reply(env, flag):
+    ctx, port = await offered(env)
+    flags(ctx, **{flag: True})  # FAST_REPLY off
+    env.conn.execute("update quotes set expires_day = -1 where lead_id = 'L1'")
+    writes = len([c for c in ctx.llm._client.calls if c["text_format"].__name__ == "WriterOut"])
+    await say(ctx, port, "Bilet fiyatı ne kadar?", "e1")
+    await ticks(ctx, port, n=3)
+    assert goal_rows(env, "fast_reply") == [] and port.quotes() == ["pass_founder"] and len(port.sent_to("L1")) == 1
+    assert len([c for c in ctx.llm._client.calls if c["text_format"].__name__ == "WriterOut"]) == writes
+
+
+async def test_no_nudge_above_a_stated_budget(env):
+    ctx, port = await offered(env)  # founder 231.20
+    ctx.settings = ctx.settings.model_copy(update={"FAST_REPLY": True, "BUDGET_TIER": True, "TRUST_NUDGE": True})
+    await say(ctx, port, "bütçem $100", "e1")
+    sent = len(port.sent_to("L1"))
+    await say(ctx, port, POSITIVE, "e2")
+    await ticks(ctx, port)
+    assert len(port.sent_to("L1")) == sent and nudges(env) == []
 
 
 async def test_no_fitting_tier_sends_nothing_and_records_nothing(env):

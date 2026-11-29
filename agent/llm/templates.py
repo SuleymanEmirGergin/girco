@@ -2,15 +2,11 @@
 import re
 
 from agent.contracts import AttrSignal, Signal
-from agent.safety.gate import _norm, has_hedge
+from agent.safety.gate import OPT_OUT_KW, _norm, has_hedge
 from agent.twin.beliefs import ATTRS
 
 _INTENT_KW = [  # first match wins, so safety-relevant intents come first
-    ("opt_out", r"\bstop\b|\bdur(un)?\b|unsubscribe|remove me|do not (call|contact|write|message|email|text)"
-                r"|don.?t (call|contact|write|message|email|text)|bir daha yazma|yazmay[ıi]n|rahats[ıi]z etme"
-                r"|liste(den|nizden) [çc][ıi]kar|abonelikten|aramay[ıi]n|beni arama\b|mesaj atma"
-                r"|ileti[şs]ime ge[çc]meyin|never call|don.?t ever call|take me off|leave me alone"
-                r"|quit calling|stop calling|bir daha arama|aramay[ıi] b[ıi]rak|rahat b[ıi]rak|numar(am|ay)[ıi] sil"),
+    ("opt_out", OPT_OUT_KW),
     ("no", r"\bno\b|not interested|hay[ıi]r|istemiyorum|ilgilenmiyorum|olmaz|vazge[çc]"),
     ("maybe", r"maybe|not sure|let me think|belki|d[üu][şs][üu]n|emin de[ğg]il"),
     ("yes", r"\byes\b|\bsure\b|\bok(ay)?\b|evet|tamam|olur|kabul|isterim"),

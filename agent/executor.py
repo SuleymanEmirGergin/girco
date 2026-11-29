@@ -150,15 +150,21 @@ async def _reserve_order(conn, decision_id: int, req: dict) -> bool:
 
 
 async def _stale_reason(conn, lead_id: str, action_type: str, source: str, req: dict,
-                        goal: str | None = None) -> str | None:
+                        goal: str | None = None, decision_id: int | None = None) -> str | None:
     """Current safety state, read under the lead row lock. Why the approval no longer holds, or None.
     The one closed lead it lets through: the gate's single budget win-back to a refused lead."""
     lead = await (await conn.execute(
         "select status, owner from leads where lead_id = %s for update", (lead_id,))).fetchone()
     if lead is None:
         return "lead not found"
+    # the win-back exception holds only while the refusal it answers is the lead's last word: any inbound since the
+    # decision (a fresh no after a 503 retry or a restart) makes it stale
     if lead[0] in CLOSED_STATES and not (lead[0] == "refused" and action_type == "follow_up"
-                                         and goal == "budget_winback"):
+                                         and goal == "budget_winback" and decision_id is not None
+                                         and not await (await conn.execute(
+                                             "select 1 from messages m, decisions d where d.id = %s"
+                                             " and m.lead_id = %s and m.direction = 'in' and m.created_at > d.created_at"
+                                             " limit 1", (decision_id, lead_id))).fetchone()):
         return f"lead is {lead[0]}"
     if source == "agent" and lead[1] == "human":
         return "lead is owned by a human"
@@ -248,7 +254,7 @@ async def _dispatch_locked(conn, port: SandboxPort, decision_id: int, sim_day: i
         await _close(conn, decision_id, "dead", "stored request does not match its body_hash", lead_id,
                      "body_hash_mismatch", {}, order=maybe_ordered)
         return "dead"
-    if why := await _stale_reason(conn, lead_id, action_type, source, req, goal):
+    if why := await _stale_reason(conn, lead_id, action_type, source, req, goal, decision_id):
         await _close(conn, decision_id, "denied", f"stale_approval: {why}", lead_id, "stale_approval", {},
                      order=maybe_ordered)
         return "denied"

@@ -46,6 +46,8 @@ Durumlar: teklif `new/engaged` → `offered` yapar; "maybe" cevabı `maybe` yapa
 
 **MIN_GAP:** hızlı cevap gibi aynı gün gider (müşterinin mesajına cevaptır); kapıda `nudge_ok` MIN_GAP'i gevşetir. Temas sayılır, `last_touch_day` güncellenir, TOUCH_CAP geçerlidir.
 
+**İnceleme sonrası (29.11):** `honest*` ve `dürüst*` listeden çıktı ("Honestly, this is spam" övgü değil). `nudge_target` ayrıca sert ret, opt-out (`OPT_OUT_KW`) veya küçük olumsuz liste (`i'll pass`, `spam*`, `disappointed`, `yeter`, `gerek yok`, `no thanks`, `not for me` …) eşleşirse hedef değildir; çıplak `pass` yok, çünkü katman adlarında geçiyor ("Founder Pass"). Belirtilmiş bütçenin üstündeki bir fiyat dürtmeyle tekrarlanmaz: kapıda `nudge_ok` `budget_usd is None or q.price <= budget_usd` ister, döngüde `_trust_nudge` karar satırı açmadan önce en yeni teklif bütçeyi aşıyorsa `"wait"` döner. Hızlı cevap kancası artık `FAST_REPLY`'ı kendisi kontrol eder: `replies` yeni bayraklardan biri açıkken de yüklendiği için, yalnızca A ya da B açıkken hızlı cevap çalışmaz.
+
 ## 4. B — BUDGET_WINBACK
 
 **Yumuşak/sert ret testi** (`gate.py`, pure, ret metni üstünde):
@@ -60,6 +62,7 @@ def winback_target(r) -> bool:
 - `SOFT_REFUSAL` (en az biri şart): `şimdilik`, `şu an`, `şu anda`, `şu aşamada`, `bu aşamada`, `henüz`, `düşünmüyorum`, `karar vermeyeceğim`, `bütçe*`, `pahalı*`; `for now`, `right now`, `at the moment`, `at this time`, `not yet`, `not now`, `budget`, `expensive`.
 - `HARD_REFUSAL` (hiçbiri olamaz): `hayır`, `istemiyorum`, `istemiyoruz`, `istemem`, `ilgilenmiyorum`, `asla`, `kesinlikle`, `vazgeçtim`, `reddediyorum`, `gerek yok`, `bir daha`, `yazmayın`, `aramayın`, `rahatsız`, `başka yerden`; `no`, `nope`, `never`, `not interested`, `stop`, `unsubscribe`, `leave me`, `don't contact`, `elsewhere`.
 - "şimdilik almayı düşünmüyorum" ve "Şu an için karar vermeyeceğim" yumuşaktır; "Hayır, şimdilik istemiyorum" serttir.
+- İnceleme sonrası: `HARD_REFUSAL`'a `ilgilenmiyoruz`, `aldım`, `aldık`, `satın aldım`, `already bought`, `bought a ticket` eklendi; ayrıca `keyword_signal`'in opt-out kalıbı (`gate.OPT_OUT_KW`, `templates` artık oradan alır) eşleşirse hedef değildir ("beni listeden çıkarın", "rahat bırakın", "don't message me again"). Yalnız "Şimdilik almayacağım" yumuşak kalır.
 
 **Kanca:** `_act` içindeki tek satırlık `continue` ikiye bölünür: önce `allowed/owner/busy/blocked`, sonra `CLOSED_STATUSES`. Kapalı lead için tek istisna:
 `BUDGET_WINBACK` ∧ `ls.status == "refused"` ∧ `ls.close_asked` ∧ `winback_target(r)` ∧ `consents[r.channel] == "ok"` ∧ `touches < MAX_TOUCHES` ∧ MIN_GAP dolmuş (`last_touch_day is None or sim_day - last_touch_day >= MIN_GAP_DAYS`) ∧ `budget_winback` kullanılmamış ∧ lead `waiting` değil → `_on_lead(..., _winback, d)`. Diğer her kapalı lead bugünkü gibi atlanır. `opted_out`/`frozen` zaten `refused` değildir.
@@ -118,6 +121,7 @@ Bugün kopuk: `apply_intent` "yes" için yalnızca `new → engaged` yapar, `_ac
 
 1. `_dispatch_locked` talep sorgusu `goal`'ü de döndürür. `_stale_reason(..., goal)`: `lead kapalı` reddine tek istisna `status == "refused" and action_type == "follow_up" and goal == "budget_winback"` (kapıdaki dar kuralın gönderim anındaki aynası; `opted_out`/`frozen` yine reddedilir, outbox yeniden denemesi de çalışır).
 2. `_apply_done(..., goal)`: temas güncellemesindeki `case`'e bir dal: `goal == 'budget_winback' and status = 'refused'` → `status = 'offered'`. Mesajın `done` yazıldığı işlemle atomik.
+3. İnceleme sonrası: istisna yalnızca kararın `created_at`'inden sonra o lead için gelen (`direction = 'in'`) mesaj yoksa geçerlidir; aynı lead kilidi altında okunur. 503 sonrası yeniden deneme ya da yeniden başlatmadan önce lead yeniden yazdıysa (ör. "Hayır, şimdilik istemiyorum") karar `stale_approval` ile reddedilir, lead `refused` kalır.
 
 Sonrası hiçbir kod değişmeden normal yoldur: lead `offered` + `close_asked` + `follow_up_done`. "Evet" → sunucu en yeni teklif (geri kazanım teklifi) için `customer.approval_recorded` → `yes_leads` ∧ `has_quote` → `_confirm` → kapı (ORDER) → sipariş → `won`. "Hayır" → `apply_intent` yine `refused` yapar; hak kullanıldığı için bir daha açılmaz, sonraki "evet" düşer. Sessizlik → politikanın bu durumda adayı yoktur (`offer` kapalı, `follow_up` yalnızca `maybe ∧ ¬done`, `ask` kapalı): sonsuza dek `wait`. Müşteri soru sorarsa hızlı cevap cevaplar (kendi sorusuna cevap, itme değil). `apply_intent`, `CLOSED_STATES`, `CLOSED_STATUSES`, `policy.py` **değişmez**; `refused` lead'i açan başka yol yoktur.
 
@@ -167,6 +171,7 @@ T1 ve T2 paralel (ortak dosya yok), T3 ikisi birleştikten sonra.
 - "En fazla bir deneme": geçici sunucu hatası hakkı yakar. Tekrar denemek "asla tekrarlanmaz" sözünü riske atardı.
 - Temas tavanı: fiyatı 2-3 kez duymuş lead'lerin `touches`'ı `MAX_TOUCHES`'a dayanmış olabilir; onlara B gitmez (tavan gevşetilmez).
 - B gönderildikten sonra lead `offered` görünür (ret kaydı `events`/`messages`'ta durur). Politikanın bu durumda kendiliğinden atacağı adım yoktur; matchmaking ve hızlı cevap yalnızca müşterinin kendi mesajına tepki verir.
-- Gönderim anı istisnası bayrağa bakmaz: bayrak kapatıldığında outbox'ta bekleyen onaylı bir geri kazanım yine gider.
+- Gönderim anı istisnası bayrağa bakmaz: bayrak kapatıldığında outbox'ta bekleyen onaylı bir geri kazanım yine gider (lead o arada yeniden yazmadıysa, §6.3).
+- `URGENCY` listesine `bugün son`, `acil`, `az kaldı`, `today only`, `only a few left`, `while supplies last` eklendi. Sözcük listeleri yine dar; kaçan bir olumsuz ifade bir dürtme ya da bir geri kazanım demektir, ikisi de lead başına en fazla bir kez.
 - Uyan katmanı olmayan `refused` lead'ler her tick'te yeniden değerlendirilir (lead başına 2-3 küçük sorgu); sayı büyürse bir kv işareti eklenir.
 - Gerçek sunucunun `refused` saydığımız lead için mesaj/teklif/onay kabul ettiği varsayılır (sunucu aşaması `proposal_sent`; sahte sandbox aşamaya bakmıyor). Canlıda ilk lead'de doğrulanmalı.

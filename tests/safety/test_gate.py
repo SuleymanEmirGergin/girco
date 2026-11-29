@@ -606,6 +606,14 @@ def winback_ctx(**kw):
     (reply_to(intent="other", text="Thanks, my budget is $300"), False),       # budget
     (reply_to(intent="other", text="Tamam, anlaşıldı"), False),                # no positive word
     (reply_to(intent="other", text="Güvensiz geldi"), False),
+    (reply_to(intent="other", text="Thanks, the Founder Pass sounds good"), True),  # a tier name is not "I'll pass"
+    (reply_to(intent="other", text="Honestly, this is spam."), False),           # negative or opt-out despite thanks
+    (reply_to(intent="other", text="Honestly I am disappointed."), False),
+    (reply_to(intent="other", text="Thanks, I'll pass."), False),
+    (reply_to(intent="other", text="Thanks, please stop messaging me."), False),
+    (reply_to(intent="other", text="Thanks. Unsubscribe."), False),
+    (reply_to(intent="other", text="Teşekkür ederim, bu kadar yeter."), False),
+    (reply_to(intent="other", text="Teşekkürler, beni listeden çıkarın."), False),
     (reply_to(intent="yes", text=TRUST_TEXT), False),                          # intent mismatch
     (reply_to(intent="question", text=TRUST_TEXT), False),
     (reply_to(intent="no", text=TRUST_TEXT), False),
@@ -637,6 +645,14 @@ def test_nudge_target(r, expected):
     (reply_to(intent="no", text="Unsubscribe me for now"), False),
     (reply_to(intent="no", text="Başka yerden aldım zaten, şimdilik gerek yok"), False),
     (reply_to(intent="no", text="Teşekkürler, almayacağım"), False),          # no soft word
+    (reply_to(intent="no", text="Bütçemiz yetmiyor, ilgilenmiyoruz."), False),  # hard, opt-out or bought elsewhere
+    (reply_to(intent="no", text="Too expensive, don't message me again."), False),
+    (reply_to(intent="no", text="Expensive. Do not contact me."), False),
+    (reply_to(intent="no", text="Not now. Please remove me from your list."), False),
+    (reply_to(intent="no", text="Şu an pahalı geldi, beni listeden çıkarın."), False),
+    (reply_to(intent="no", text="Şimdilik almayacağım, rahat bırakın."), False),
+    (reply_to(intent="no", text="Not right now, I've already bought a ticket from a friend"), False),
+    (reply_to(intent="no", text="Şimdilik almayacağım"), True),               # soft without an opt-out
     (reply_to(intent="maybe", text=SOFT_NO), False),                         # intent mismatch
     (reply_to(intent="opt_out", text=SOFT_NO), False),
     (reply_to(intent="no", text=SOFT_NO, answered=True), False),
@@ -652,6 +668,8 @@ def test_winback_target(r, expected):
     ("Hemen alın", True), ("Acele edin", True), ("Son şans!", True), ("Bu son fırsat", True), ("bugün son gün", True),
     ("Kaçırmayın", True), ("Biletler tükenmeden", True), ("Sınırlı kontenjan", True), ("Hurry up", True),
     ("Last chance", True), ("limited seats", True), ("running out", True), ("Act now", True), ("Don't miss it", True),
+    ("Bugün son, fiyat {{price}}", True), ("Acil karar verin", True), ("Az kaldı", True), ("Today only", True),
+    ("Only a few left", True), ("while supplies last", True),
     (NUDGE_TEXT, False), (WINBACK_TEXT, False), ("Thank you for the kind words.", False),
 ])
 def test_has_urgency(text, expected):
@@ -771,6 +789,10 @@ def test_budget_winback_quote_above_budget_denied():
     assert rule(check(once("budget_winback"), winback_ctx(budget_usd=288.99), WINBACK_CFG)) == "NUDGE"
 
 
-def test_trust_nudge_ignores_budget_usd():
-    assert isinstance(check(once(), nudge_ctx(budget_usd=100.0, latest_quote=quote(price="549.00")), NUDGE_CFG),
+def test_trust_nudge_never_restates_a_price_above_the_budget():
+    assert rule(check(once(), nudge_ctx(budget_usd=100.0, latest_quote=quote(price="231.20")), NUDGE_CFG)) == "MIN_GAP"
+    assert rule(check(once(), nudge_ctx(budget_usd=100.0, latest_quote=quote(price="231.20"), last_touch_day=None),
+                      NUDGE_CFG)) == "NUDGE"
+    assert isinstance(check(once(), nudge_ctx(budget_usd=231.2, latest_quote=quote(price="231.20")), NUDGE_CFG),
                       ApprovedAction)
+    assert rule(check(once(), nudge_ctx(budget_usd=100.0, latest_quote=None), NUDGE_CFG)) == "TEXT"  # no crash

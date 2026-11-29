@@ -147,18 +147,31 @@ def fast_reply_target(r: dict | None, budget: bool = False) -> bool:
 # design 2026-11-29 daha-cok-satis: lifetime once-per-lead follow_up goals (TRUST_NUDGE, BUDGET_WINBACK)
 ONCE_GOALS = ("trust_nudge", "budget_winback")
 
-_POSITIVE_RE = _word_re(["güven ver*", "içim rahat*", "rahatla*", "teşekkür*", "sağ ol*", "memnun*", "dürüst*",
+# no "honest*"/"dürüst*": "honestly, this is spam" is not praise
+_POSITIVE_RE = _word_re(["güven ver*", "içim rahat*", "rahatla*", "teşekkür*", "sağ ol*", "memnun*",
                          "takdir*", "sevindim", "thank*", "appreciate*", "reassur*", "good to know", "glad",
-                         "honest*", "that helps"])
+                         "that helps"])
+# a thank-you that closes the door ("Thanks, I'll pass"); bare "pass" would hit the tier names ("Founder Pass")
+_NEGATIVE_RE = _word_re(["i'll pass", "i will pass", "pass on", "spam*", "disappointed", "hayal kırıklığı", "yeter",
+                         "gerek yok", "no thanks", "not for me"])
 _SOFT_REFUSAL_RE = _word_re(["şimdilik", "şu an", "şu anda", "şu aşamada", "bu aşamada", "henüz", "düşünmüyorum",
                              "karar vermeyeceğim", "bütçe*", "pahalı*", "for now", "right now", "at the moment",
                              "at this time", "not yet", "not now", "budget", "expensive"])
 _HARD_REFUSAL_RE = _word_re(["hayır", "istemiyorum", "istemiyoruz", "istemem", "ilgilenmiyorum", "asla", "kesinlikle",
                              "vazgeçtim", "reddediyorum", "gerek yok", "bir daha", "yazmayın", "aramayın", "rahatsız",
                              "başka yerden", "no", "nope", "never", "not interested", "stop", "unsubscribe",
-                             "leave me", "don't contact", "elsewhere"])
+                             "leave me", "don't contact", "elsewhere", "ilgilenmiyoruz", "aldım", "aldık",
+                             "satın aldım", "already bought", "bought a ticket"])
+# templates' opt_out keywords (keyword_signal); here on _norm text, where the [ıi]-style classes still match
+OPT_OUT_KW = (r"\bstop\b|\bdur(un)?\b|unsubscribe|remove me|do not (call|contact|write|message|email|text)"
+              r"|don.?t (call|contact|write|message|email|text)|bir daha yazma|yazmay[ıi]n|rahats[ıi]z etme"
+              r"|liste(den|nizden) [çc][ıi]kar|abonelikten|aramay[ıi]n|beni arama\b|mesaj atma"
+              r"|ileti[şs]ime ge[çc]meyin|never call|don.?t ever call|take me off|leave me alone"
+              r"|quit calling|stop calling|bir daha arama|aramay[ıi] b[ıi]rak|rahat b[ıi]rak|numar(am|ay)[ıi] sil")
+_OPT_OUT_RE = re.compile(OPT_OUT_KW)
 URGENCY = ["hemen", "acele", "son şans", "son fırsat", "son gün", "kaçırma*", "tükenmeden", "sınırlı", "hurry",
-           "last chance", "limited", "running out", "act now", "don't miss"]
+           "last chance", "limited", "running out", "act now", "don't miss", "bugün son", "acil", "az kaldı",
+           "today only", "only a few left", "while supplies last"]
 _URGENCY_RE = _word_re(URGENCY)
 
 
@@ -171,14 +184,15 @@ def nudge_target(r: dict | None) -> bool:
     t = (r["text"] or "") if r else ""
     return (bool(r) and not r["answered"] and r["channel"] in FAST_REPLY_CHANNELS
             and r["intent"] in ("other", "maybe") and not has_question(t) and not has_hedge(t)
-            and not asks_price(t) and budget_from(t) is None and bool(_POSITIVE_RE.search(_norm(t))))
+            and not asks_price(t) and budget_from(t) is None and bool(_POSITIVE_RE.search(n := _norm(t)))
+            and not _NEGATIVE_RE.search(n) and not _HARD_REFUSAL_RE.search(n) and not _OPT_OUT_RE.search(n))
 
 
 def winback_target(r: dict | None) -> bool:
     """An unanswered soft written refusal with no hard refusal or opt-out word (BUDGET_WINBACK). Pure; _act uses it."""
     t = _norm(r["text"] or "") if r else ""
     return (bool(r) and not r["answered"] and r["channel"] in FAST_REPLY_CHANNELS and r["intent"] == "no"
-            and bool(_SOFT_REFUSAL_RE.search(t)) and not _HARD_REFUSAL_RE.search(t))
+            and bool(_SOFT_REFUSAL_RE.search(t)) and not _HARD_REFUSAL_RE.search(t) and not _OPT_OUT_RE.search(t))
 
 
 class FrozenQuote(Quote):
@@ -325,8 +339,10 @@ def _violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> tuple[str,
         fast_ok = (fast and cfg.FAST_REPLY and fast_reply_target(ctx.reply_to, cfg.BUDGET_TIER)
                    and a.channel == ctx.reply_to["channel"] and ctx.touches < cfg.MAX_TOUCHES - (0 if ctx.close_asked else 1))
         same = bool(ctx.reply_to) and a.channel == ctx.reply_to["channel"]
+        q = ctx.latest_quote  # no quote: TEXT below denies it
         nudge_ok = (nudge and cfg.TRUST_NUDGE and same and ctx.close_asked and ctx.lead_status in ("offered", "maybe")
-                    and not ctx.used_goals and nudge_target(ctx.reply_to))
+                    and not ctx.used_goals and nudge_target(ctx.reply_to)
+                    and (ctx.budget_usd is None or q is None or Decimal(str(q.price)) <= Decimal(str(ctx.budget_usd))))
         winback_ok = (winback and cfg.BUDGET_WINBACK and same and ctx.close_asked and ctx.lead_status == "refused"
                       and "budget_winback" not in ctx.used_goals and winback_target(ctx.reply_to))
         gap = ctx.last_touch_day is not None and ctx.sim_day - ctx.last_touch_day < cfg.MIN_GAP_DAYS
@@ -339,7 +355,6 @@ def _violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> tuple[str,
             return "TEXT", "a fast reply needs its text"
         if fast and has_question(a.text):
             return "BUY_ASK_ONCE", "a fast reply carries no question"
-        q = ctx.latest_quote
         if fast and PRICE_PLACEHOLDER in a.text and not (
                 q is not None and q.expires_day is not None and ctx.sim_day <= q.expires_day):
             return "TEXT", "price placeholder without a valid quote"
