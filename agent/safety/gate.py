@@ -8,6 +8,9 @@ GateContext fields the loop must fill for orders and calls:
   latest_quote_at              when the latest quote was recorded (quotes.created_at); the yes must be newer
   active_call_id               the sandbox call_id while a call is in progress (continuation turns), else None
   reply_to                     the lead's latest inbound written message, for a fast reply (FAST_REPLY), else None
+
+With BUDGET_TIER a message stating a USD budget is also a fast-reply target, and a fast reply whose {{price}} quote
+is above the budget in reply_to's text is denied (FAST_REPLY).
 """
 import copy
 import hashlib
@@ -22,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, field_serializer
 
 from agent.config import Settings
 from agent.contracts import ActionType, Channel, ProposedAction, Quote
+from agent.memory import budget_from
 
 _GATE_TOKEN = object()
 
@@ -124,11 +128,13 @@ def asks_price(text: str) -> bool:
     return bool(_PRICE_RE.search(_norm(text or "")))
 
 
-def fast_reply_target(r: dict | None) -> bool:
-    """An unanswered written question (or a price/question-mark maybe) a fast reply may answer. Pure; _act uses it."""
+def fast_reply_target(r: dict | None, budget: bool = False) -> bool:
+    """An unanswered written question (or a price/question-mark maybe) a fast reply may answer; with budget (BUDGET_TIER)
+    also a question/maybe/other message that states a USD budget. Pure; _act uses it."""
     return bool(r) and not r["answered"] and r["channel"] in FAST_REPLY_CHANNELS and (
         r["intent"] == "question"
-        or (r["intent"] in ("maybe", "other") and (has_question(r["text"] or "") or asks_price(r["text"] or ""))))
+        or (r["intent"] in ("maybe", "other") and (has_question(r["text"] or "") or asks_price(r["text"] or "")))
+        or (budget and r["intent"] in ("question", "maybe", "other") and budget_from(r["text"] or "") is not None))
 
 
 class FrozenQuote(Quote):
@@ -266,7 +272,7 @@ def _violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> tuple[str,
                    and ctx.last_touch_day == ctx.sim_day)
         fast = a.action_type == "follow_up" and a.goal == "fast_reply"
         # before the buy question, one touch stays reserved for the offer
-        fast_ok = (fast and cfg.FAST_REPLY and fast_reply_target(ctx.reply_to)
+        fast_ok = (fast and cfg.FAST_REPLY and fast_reply_target(ctx.reply_to, cfg.BUDGET_TIER)
                    and a.channel == ctx.reply_to["channel"] and ctx.touches < cfg.MAX_TOUCHES - (0 if ctx.close_asked else 1))
         gap = ctx.last_touch_day is not None and ctx.sim_day - ctx.last_touch_day < cfg.MIN_GAP_DAYS
         if gap and not (handoff or fast_ok):
@@ -281,6 +287,11 @@ def _violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> tuple[str,
         if fast and PRICE_PLACEHOLDER in a.text and not (
                 q is not None and q.expires_day is not None and ctx.sim_day <= q.expires_day):
             return "TEXT", "price placeholder without a valid quote"
+        # a lead who stated a budget never gets a price above it from a fast reply (price-question branch included)
+        if (fast and cfg.BUDGET_TIER and PRICE_PLACEHOLDER in a.text and q is not None
+                and (b := budget_from(ctx.reply_to["text"] or "")) is not None
+                and Decimal(str(q.price)) > Decimal(str(b))):
+            return "FAST_REPLY", "quote price above the stated budget"
     if a.action_type == "offer" and ctx.close_asked:
         return "BUY_ASK_ONCE", "buy question already asked"
     if a.action_type == "confirm_order" and (why := _order_violation(a, ctx, cfg)):

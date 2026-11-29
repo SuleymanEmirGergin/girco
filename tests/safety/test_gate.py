@@ -14,8 +14,8 @@ cfg = Settings(_env_file=None)
 QUOTE_AT = datetime(2026, 11, 28, 12, 0)
 
 
-def quote(expires_day=10, lead_id="L1"):
-    return Quote(quote_id="Q1", lead_id=lead_id, ticket_type="std", price=Decimal("299.00"),
+def quote(expires_day=10, lead_id="L1", price="299.00"):
+    return Quote(quote_id="Q1", lead_id=lead_id, ticket_type="std", price=Decimal(price),
                  currency="TRY", expires_day=expires_day, raw={})
 
 
@@ -484,6 +484,67 @@ def test_asks_price(text, expected):
 def test_fast_reply_target(r, expected):
     assert fast_reply_target(r) is expected
 
+
+
+BUDGET_CFG = FAST_CFG.model_copy(update={"BUDGET_TIER": True})
+BUDGET_TEXT = "Bütçem yaklaşık $450"
+PRICED = "Bu seçenek bütçenize uyuyor, güncel fiyatı {{price}}."
+
+
+@pytest.mark.parametrize("r,expected", [
+    (reply_to(intent="other", text=BUDGET_TEXT), True),
+    (reply_to(intent="maybe", text=BUDGET_TEXT), True),
+    (reply_to(intent="question", text=BUDGET_TEXT), True),
+    (reply_to(intent="no", text=BUDGET_TEXT), False),
+    (reply_to(intent="yes", text=BUDGET_TEXT), False),
+    (reply_to(intent="other", text=BUDGET_TEXT, answered=True), False),
+    (reply_to(intent="other", text=BUDGET_TEXT, channel="voice"), False),
+    (reply_to(intent="other", text="Bütçem kısıtlı"), False),  # no amount
+])
+def test_fast_reply_target_budget(r, expected):
+    assert fast_reply_target(r, budget=True) is expected
+    if r["intent"] != "question":
+        assert fast_reply_target(r) is False  # the flag off: a budget sentence alone is no target
+
+
+def test_budget_tier_quote_within_budget_approved():
+    c = ctx(**IN_GAP, reply_to=reply_to(intent="other", text=BUDGET_TEXT), latest_quote=quote(price="289.00"))
+    assert isinstance(check(fast(text=PRICED), c, BUDGET_CFG), ApprovedAction)
+    # the budget sentence itself skips MIN_GAP only with the flag on
+    assert isinstance(check(fast(), ctx(**IN_GAP, reply_to=reply_to(intent="other", text=BUDGET_TEXT)), BUDGET_CFG),
+                      ApprovedAction)
+    assert rule(check(fast(), ctx(**IN_GAP, reply_to=reply_to(intent="other", text=BUDGET_TEXT)), FAST_CFG)) == "MIN_GAP"
+
+
+def test_budget_tier_quote_above_budget_denied():
+    c = ctx(**IN_GAP, reply_to=reply_to(intent="other", text=BUDGET_TEXT), latest_quote=quote(price="549.00"))
+    d = check(fast(text=PRICED), c, BUDGET_CFG)
+    assert rule(d) == "FAST_REPLY" and d.reason == "quote price above the stated budget"
+    # the price-question branch too
+    asked = ctx(**IN_GAP, reply_to=reply_to(text="Fiyatı ne kadar, bütçem $450?"), latest_quote=quote(price="549.00"))
+    assert rule(check(fast(text="Bilet fiyatı {{price}}."), asked, BUDGET_CFG)) == "FAST_REPLY"
+    # no placeholder: nothing to compare
+    assert isinstance(check(fast(), c, BUDGET_CFG), ApprovedAction)
+    # the flag off: the old result
+    old = ctx(**IN_GAP, reply_to=reply_to(text="Fiyatı ne kadar, bütçem $450?"), latest_quote=quote(price="549.00"))
+    assert isinstance(check(fast(text="Bilet fiyatı {{price}}."), old, FAST_CFG), ApprovedAction)
+
+
+def test_budget_tier_reply_still_carries_no_question():
+    c = ctx(**IN_GAP, reply_to=reply_to(intent="other", text=BUDGET_TEXT), latest_quote=quote(price="289.00"))
+    assert rule(check(fast(text="Fiyatı {{price}}, ister misiniz?"), c, BUDGET_CFG)) == "BUY_ASK_ONCE"
+
+
+@pytest.mark.parametrize("text,price,ok", [
+    ("bütçem yaklaşık $450", "289", True), ("bütçem yaklaşık $450", "549", False),
+    ("~$180", "169", True), ("~$180", "231.2", False),
+    ("~$260", "231.2", True), ("~$260", "289", False),
+    ("~$100", "89", True), ("~$100", "169", False),
+    ("~$260", "260", True),  # equal fits
+])
+def test_budget_tier_live_amounts(text, price, ok):
+    c = ctx(**IN_GAP, reply_to=reply_to(intent="other", text=text), latest_quote=quote(price=price))
+    assert isinstance(check(fast(text=PRICED), c, BUDGET_CFG), ApprovedAction) is ok
 
 async def test_gate_context_last_touch_type(adb_conn):
     from agent.db import gate_context

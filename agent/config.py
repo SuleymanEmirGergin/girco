@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     CALL_HANDOFF: bool = False
     MATCHMAKING: bool = False
     FAST_REPLY: bool = False  # design 2026-11-29 hizli-cevap
+    BUDGET_TIER: bool = False  # design 2026-11-29 butce-katman, only with FAST_REPLY
 
 
 @lru_cache
