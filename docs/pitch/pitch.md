@@ -12,19 +12,19 @@
 3. `/gate` Kapı
 4. `/calibration` Kalibrasyon
 5. (gerekirse) `/leads/{demo_lead_id_basvuru}` başvurusu olan ikinci lead
-6. (yalnızca defter canlıysa) {defter_sayfasi}
+6. {defter_sayfasi} Kanıt Defteri
 
 **Sahneye çıkmadan kontrol:** Demo lead kazanılmış olmalı, "İnanç çubukları" kartında en az iki snapshot, "Son karar" kartında bir karar ve tercihen bir "Eşleşme başvurusu" kartı görünmeli. "Henüz snapshot yok", "Henüz karar yok" görünüyorsa lead değiştir. `/panel` canlı akışta yok, yalnızca soru-cevap ve yedek videoda.
 
-**Söyleme:** Gizli senaryolar için "geçti" deme, gerekirse "bu davranışlara karşı tasarlandı" de. Karar için "Monte Carlo" ya da "parçacık" deme, "beklenen değer" ve "bilgi kazancı" de. Kapıda "Onay" sayısını gösterme (kayıt yalnızca retleri tutar, Onay 0 görünür). Ret kaydının zinciri her durumda söylenebilir. Sipariş zinciri ve organizatör kayıtlarıyla eşleşme yalnızca defter canlıysa söylenir. Eski sürümle kıyas ya da artış iddiası yok.
+**Söyleme:** Gizli senaryolar için "geçti" deme, gerekirse "bu davranışlara karşı tasarlandı" de. Karar için "Monte Carlo" ya da "parçacık" deme, "beklenen değer" ve "bilgi kazancı" de. Kapıda "Onay" sayısını gösterme (kayıt yalnızca retleri tutar, Onay 0 görünür). Ret kaydının zinciri her durumda söylenebilir. Defterdeki eşleşme sayısı sahneden hemen önce `/ledger`’da yeniden kontrol edilir. Sayfa açılmazsa sipariş zinciri ve eşleşme söylenmez. Eski sürümle kıyas ya da artış iddiası yok.
 
 ---
 
 ## 0:00-0:15 · Kanca
 
-Ekran: Sekme 1 `/`, hero kartı. Tıklama yok. Sürücü imleci önce "Net kâr" altındaki büyük rakama, sonra "{siparis} sipariş" ve "0 ihlal" rozetlerine götürür.
+Ekran: Sekme 1 `/`, hero kartı. Tıklama yok. Sürücü imleci önce "Net kâr" altındaki büyük rakama, sonra "{siparis} sipariş" rozetine götürür. Hero'daki ihlal rozeti yalnızca bizim sayımız, üstünde durulmaz.
 
-> Yurt dışında yaşayan bir kurucu var. Ajan ona bilet almayı bir kez sordu. Evet dedi ve tek bir sipariş açıldı. Koşunun sonucu: {net_kar} net kâr, {siparis} sipariş, kendi kaydımızda {ihlal} ihlal.
+> Yurt dışında yaşayan bir kurucu var. Ajan ona bilet almayı bir kez sordu. Evet dedi ve tek bir sipariş açıldı. Koşunun sonucu: {net_kar} net kâr, {siparis} sipariş. Senaryo değerlendirmesinde {politika_uyumu} politika uyumu ve {riza_ihlali} rıza ihlali var. Denetim günlüğünde {denetim_uyari} uyarı çıktı, kök sebebini bulup kapattık.
 
 Süre notu: 15 sn x 2.3 = 34 kelime bütçe. Metin 33 kelime. "sipariş açıldı" ile "Koşunun sonucu" arasında yarım saniye dur.
 
@@ -89,23 +89,22 @@ Süre notu: 25 sn x 2.3 = 57 kelime bütçe. AÇIKSA 38 kelime, ikinci sekmeyle 
 
 Ekran: Ctrl+3 ile Sekme 3 `/gate` (zaten oradaysan kal). İmleç yalnızca "Ret" sayısında, sonra "Kural bazında ret" kartındaki kural rozetlerinde gezinir. "Onay" kutusunu gösterme. Sağ üstteki "Zincir sağlam" rozetini 3:20'ye sakla.
 
-> Burası kapı. Kuralı istem değil, kod koyuyor. Ajanın her aksiyonu önce buradan geçer. Kapının durdurduğu {kapi_ret} aksiyon burada. Kurallara sırayla bakılır, ilk takılan kural kararı verir. Beş temas sınırı, iki gün ara ve kanal izni burada denetlenir. Fiyat metne yalnızca sunucunun teklifinden girer. Başka bir para tutarı görürse reddeder. Emin olmadığında durdurur. CRM'de bir insan devralırsa onun mesajı da aynı kapıdan geçer.
+> Burası kapı. Kuralı istem değil, kod koyuyor. Ajanın her aksiyonu önce buradan geçer. Kapının durdurduğu {kapi_ret} aksiyon burada. On kurala sırayla bakılır, ilk takılan kural kararı verir. Beş temas sınırı, iki gün ara ve kanal izni burada denetlenir. Fiyat metne yalnızca sunucunun teklifinden girer. Başka bir para tutarı görürse reddeder. Emin olmadığında durdurur. CRM'de bir insan devralırsa onun mesajı da aynı kapıdan geçer.
 
 Süre notu: 35 sn x 2.3 = 80 kelime bütçe. Metin 64 kelime. Süre artarsa kısaltma planındaki +10 sn eki buraya eklenir.
 
-## 3:20-3:45 · Kanıt defteri (koşullu)
+## 3:20-3:45 · Kanıt defteri
 
-Ekran **[DEFTER CANLIYSA]**: Ctrl+6 ile {defter_sayfasi}. İmleç eşleşen sipariş sayısında, sonra bir siparişin müşteri evetine giden satırında durur.
+Ekran: Ctrl+6 ile {defter_sayfasi}. İmleç eşleşen sipariş sayısında, sonra bir siparişin müşteri evetine giden satırında durur.
 
-Ekran **[DEFTER YOKSA]**: Sekme 3 `/gate`'te kal. İmleç önce sağ üstteki "Zincir sağlam" rozetinde ve altındaki "Bağlantı ve head kontrol edildi." satırında. Sonra "Son 200 ret" tablosuna kaydır. İmleç bir satırın "Kural" ve "Sebep" hücresinden "Lead" sütunundaki kimliğe gider. Linke TIKLAMA, yalnızca üzerinde dur.
+Yedek ekran **[SAYFA AÇILMAZSA]**: Sekme 3 `/gate`'te kal. İmleç önce sağ üstteki "Zincir sağlam" rozetinde ve altındaki "Bağlantı ve head kontrol edildi." satırında. Sonra "Son 200 ret" tablosuna kaydır. İmleç bir satırın "Kural" ve "Sebep" hücresinden "Lead" sütunundaki kimliğe gider. Linke TIKLAMA, yalnızca üzerinde dur.
 
-**[DEFTER CANLIYSA]**
-> Bu sayfa Kanıt Defteri. Kapı kayıtları birbirine hash zinciriyle bağlı. Her sipariş bir müşteri evetine kadar geri izleniyor. Sonra organizatörün kendi denetim ve sipariş kayıtlarıyla satır satır eşleşiyor. {defter_toplam} siparişin {defter_eslesen} tanesi eşleşti. Bir kayıt silinirse zincir kopar ve bu ekranda görünür.
+> Bu sayfa Kanıt Defteri. Organizatördeki her sipariş satır satır bizim sipariş kaydımızla ve müşterinin kaydedilmiş evetiyle eşleşiyor. {defter_toplam} siparişin {defter_eslesen} tanesi eşleşti. Her siparişin tutarı, onayı ve sahibi hash’leniyor. Geçmiş bir sipariş sonradan değişir ya da kaybolursa zincir kopar ve bu ekranda görünür.
 
-**[DEFTER YOKSA]**
+**[SAYFA AÇILMAZSA]**
 > Her ret bir öncekine zincirle bağlı. Sayfa açılırken zinciri kontrol ediyor. Araya kayıt eklenir ya da biri silinirse rozet kopuk görünür. Bu tablo son iki yüz ret. Her satırda hangi kuralın hangi lead'i neden durdurduğu yazıyor. Ana sayfadaki ihlal rozeti de bizim kendi kontrolümüz, organizatörün sayımı değil.
 
-Süre notu: 25 sn x 2.3 = 57 kelime bütçe. CANLIYSA 44 kelime, YOKSA 44 kelime. Süre aşılırsa ilk kısaltılacak beat budur.
+Süre notu: 25 sn x 2.3 = 57 kelime bütçe. Ana metin 43 kelime, yedek 44 kelime. Süre aşılırsa ilk kısaltılacak beat budur.
 
 ## 3:45-4:15 · İkizin kanıtı
 
@@ -145,7 +144,7 @@ Uzarsa sırayla kes. 1:45-2:20, 2:20-2:45 ve 4:40-5:00 asla kesilmez.
 
 | Sıra | Beat | Süre | Kazanç | Kısa metin |
 |---|---|---|---|---|
-| 1 | 3:20 Kanıt defteri / yedek | 25 sn → 8 sn | 17 sn | [DEFTER YOKSA] "Her ret bir öncekine zincirle bağlı ve sayfa zinciri kontrol ediyor. Son iki yüz ret burada." (16 kelime) [DEFTER CANLIYSA] "Kanıt Defteri'nde her sipariş bir müşteri evetine ve organizatörün kendi sipariş kaydına bağlanıyor." (13 kelime) |
+| 1 | 3:20 Kanıt defteri / yedek | 25 sn → 8 sn | 17 sn | [SAYFA AÇILMAZSA] "Her ret bir öncekine zincirle bağlı ve sayfa zinciri kontrol ediyor. Son iki yüz ret burada." (16 kelime) [ANA] "Kanıt Defteri'nde her sipariş bir müşteri evetine ve organizatörün kendi sipariş kaydına bağlanıyor." (13 kelime) |
 | 2 | 0:15 Sorun | 25 sn → 12 sn | 13 sn | "Görev {lead_sayisi} diaspora kurucusuna yirmi bir günde bilet satmak. Israr eden ajan izni yakar. Söz veren ajan güveni yakar." (19 kelime) |
 | 3 | 4:15 Ölçek ve maliyet | 25 sn → 15 sn | 10 sn | "Bu koşunun dil modeli maliyeti {llm_harcama}, tavan yüz otuz dolar. Lead başına {lead_basi_maliyet}. İkizde ve kapıda bu etkinliğe özel bir şey yok." (26 kelime, 100 bin tahmini düşer) |
 | 4 | 1:00 İkiz | 45 sn → 35 sn | 10 sn | İkinci paragraf ("Sağdaki Son karar kartında..." ile başlayan) düşer, "Son karar" kartı gösterilmez. (49 kelime kalır) |
@@ -161,13 +160,15 @@ Kısa kalırsa: Güvenlik kapısına +10 sn. Sekme 2'de "Devir" kartını göste
 |---|---|---|
 | {net_kar} | `/` hero, "Net kâr" altındaki büyük rakam | 0:00, 4:40 |
 | {siparis} | `/` hero, "{n} sipariş" rozeti | 0:00 |
-| {ihlal} | Organizatörün değerlendirmesi ya da `/audit` sonucu varsa o (o zaman Kanca'da "kendi kaydımızda" yerine "organizatörün kaydında" denir). Yoksa bizim sayımız: `incidents` tablosundaki `invariant_violation` olayları ile sunucunun 403/422 ile reddettiği yazmalar. `/` hero rozeti yalnızca "0 ihlal" ya da "ihlal kaydı var" gösterir | 0:00 |
+| {politika_uyumu} | `/dev/evaluate` sonucundaki politika uyumu yüzdesi (son kontrolde %100) | 0:00 |
+| {riza_ihlali} | `/dev/evaluate` sonucundaki rıza ihlali sayısı (son kontrolde 0) | 0:00 |
+| {denetim_uyari} | Organizatörün denetim günlüğündeki `policy_linter` uyarı sayısı (son kontrolde 1: `ungrounded_travel_claim`, 02:31 UTC). Sahneden önce yeniden sayılır. "Sıfır ihlal" ya da tek başına `{ihlal}` hiçbir yerde söylenmez | 0:00 |
 | {demo_lead_id} | Sekme 2 adresi ve lead sayfası başlığı | 0:40-2:20 |
 | {demo_lead_id_basvuru} | Sekme 5 adresi (yalnızca demo lead'de başvuru yoksa) | 2:20 |
 | {kapi_ret} | `/gate`, "Ret" kutusu (kayıt yalnızca retleri tuttuğu için "Kayıt" ile aynı) | 2:45 |
-| {defter_sayfasi} | Sekme 6 adresi (defter canlıysa) | 3:20 |
-| {defter_toplam} | Defter sayfası, toplam sipariş | 3:20 (canlıysa) |
-| {defter_eslesen} | Defter sayfası, organizatör kaydıyla eşleşen sipariş | 3:20 (canlıysa) |
+| {defter_sayfasi} | Sekme 6 adresi (`/ledger`) | 3:20 |
+| {defter_toplam} | Defter sayfası, toplam sipariş (son ölçüm 14, 29.11 06:50 UTC) | 3:20 |
+| {defter_eslesen} | Defter sayfası, organizatör kaydı, bizim kaydımız ve müşterinin evetiyle eşleşen sipariş (son ölçüm 14) | 3:20 |
 | {skorlanan_sonuc} | `/calibration`, "Skorlanan sonuç" kutusu | 3:45 |
 | {brier_ilk} | `/calibration` grafiğinin ilk günü (ana sayfa Brier kartında da var) | 3:45 |
 | {brier_son} | `/calibration`, "Son gün ort. Brier" kutusu | 3:45 |
