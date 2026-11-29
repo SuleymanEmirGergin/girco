@@ -36,9 +36,9 @@ from agent.memory import budget_from
 from agent.panel import answer_panel, why_rows
 from agent.safety import gatelog
 from agent.safety.gate import (
-    ONCE_GOALS, POST_SALE_GOALS, PRICE_PLACEHOLDER, ApprovedAction, Denial, asks_price, budget_answer_over_cap,
-    budget_answer_target, check, check_text, fast_reply_target, fill_price, has_question, has_urgency, idem_key,
-    nudge_target, over_budget, ungrounded_travel, winback_target,
+    ONCE_GOALS, POST_SALE_GOALS, PRICE_PLACEHOLDER, REOFFER_GOAL, ApprovedAction, Denial, asks_price,
+    budget_answer_over_cap, budget_answer_target, check, check_text, fast_reply_target, fill_price, has_question,
+    has_urgency, idem_key, nudge_target, over_budget, ungrounded_travel, winback_target,
 )
 from agent.twin.beliefs import ATTRS, Belief, from_json, prior_for, silence_update, update
 from agent.twin.policy import CLOSED_STATUSES, Decision, PolicyConfig, channel_key, choose, follow_up_goal
@@ -697,8 +697,9 @@ async def _text(ctx: Ctx, lead_ctx: dict, goal: str, action_type: str, channel: 
         fast_bad = goal.startswith("fast_reply") and (
             has_question(text) or (PRICE_PLACEHOLDER in text) != (goal in ("fast_reply:price", "fast_reply:budget")))
         # a nudge asks nothing, pushes nothing and always names the price (design daha-cok-satis 7)
-        fast_bad = fast_bad or goal in ONCE_GOALS and (
+        fast_bad = fast_bad or goal in ONCE_GOALS and action_type == "follow_up" and (
             has_question(text) or PRICE_PLACEHOLDER not in text or has_urgency(text))
+        fast_bad = fast_bad or goal == REOFFER_GOAL and has_urgency(text)  # a second ask never pushes
         fast_bad = fast_bad or pick_lang(lead_ctx, lang) == BILINGUAL and not bilingual_ok(text, action_type)
         if not fast_bad and check_text(text) is None and ungrounded_travel(
                 text, ctx.policies.get("facts", "")) is None and (await lint_text(ctx.llm, text, ctx.policies))[0]:
@@ -1165,7 +1166,8 @@ async def _act(ctx: Ctx, conn, yes_leads: set[str], blocked: set[str], st: TickS
     s = ctx.settings
     replies = (await db.reply_targets(conn, list(states))
                if s.FAST_REPLY or s.TRUST_NUDGE or s.BUDGET_WINBACK or s.BUDGET_ALL else {})
-    used = await db.once_used(conn) if s.TRUST_NUDGE or s.BUDGET_WINBACK or s.BUDGET_ALL else {}
+    used = (await db.once_used(conn)
+            if s.TRUST_NUDGE or s.BUDGET_WINBACK or s.BUDGET_ALL or s.CHANNEL_OPTOUT else {})
     jobs = []
     allowed = _canary(ctx, states)
     for lead_id, (b, ls) in states.items():
@@ -1223,9 +1225,16 @@ async def _act(ctx: Ctx, conn, yes_leads: set[str], blocked: set[str], st: TickS
             # design skor-kaldiraclari 2: after a channel-only stop the one follow-up goes on a channel still open
             d = Decision(action_type="follow_up", channel=chan, goal=follow_up_goal(b), values={},
                          predicted=ctx.model.predict(b, "follow_up", chan, ctx.offer, ls.touches))
+        elif ((d.action_type == "follow_up" or (d.action_type == "wait" and not d.goal)) and s.CHANNEL_OPTOUT
+              and ls.close_asked and REOFFER_GOAL not in used.get(lead_id, ()) and lead_id not in waiting
+              and not (s.FAST_REPLY and fast_reply_target(r, s.BUDGET_TIER))  # an open question is answered first
+              and (chan := _best_channel(b, ls.consents, TEXT_CHANNELS)) and await db.reoffer_ok(conn, lead_id)):
+            # design skor-kaldiraclari 2: the first offer's channel was closed by a channel-only stop: one more offer
+            d = Decision(action_type="offer", channel=chan, goal=REOFFER_GOAL, values={},
+                         predicted=ctx.model.predict(b, "offer", chan, ctx.offer, ls.touches))
         if d.action_type != "wait":
             # a post-maybe follow_up stays text: the call's own handoff would be a second follow_up
-            if (lead_id in due and d.channel != "voice" and d.action_type != "follow_up"
+            if (lead_id in due and d.channel != "voice" and d.action_type != "follow_up" and d.goal != REOFFER_GOAL
                     and voice_due(ls.consents, ls.touches, ctx.cfg.max_touches)):
                 d = d.model_copy(update={"channel": "voice", "predicted": ctx.model.predict(
                     b, d.action_type, "voice", ctx.offer, ls.touches)})  # the Brier score must judge the channel we used

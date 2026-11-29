@@ -151,7 +151,9 @@ def fast_reply_target(r: dict | None, budget: bool = False) -> bool:
 
 
 # design 2026-11-29 daha-cok-satis: lifetime once-per-lead follow_up goals (TRUST_NUDGE, BUDGET_WINBACK, BUDGET_ALL)
-ONCE_GOALS = ("trust_nudge", "budget_winback", "budget_answer")
+# reoffer_switch (CHANNEL_OPTOUT): the one extra offer after the first one's channel was closed by a channel-only stop
+REOFFER_GOAL = "reoffer_switch"
+ONCE_GOALS = ("trust_nudge", "budget_winback", "budget_answer", REOFFER_GOAL)
 # design 2026-11-29 satis-sonrasi: goal -> the only action type it may use; each at most once per won lead
 POST_SALE_GOALS = {"post_sale_confirm": "follow_up", "post_sale_call": "call", "post_sale_follow_up": "follow_up"}
 
@@ -208,6 +210,9 @@ _BUY_NO_RE = _word_re(["hayır", "istemiyorum", "istemiyoruz", "istemem", "ilgil
                        "vazgeçtim", "almayacağım", "almıyorum", "almam", "gerek yok", "reddediyorum",
                        "not interested", "no thanks", "no thank you", "not for me", "i'll pass", "i will pass",
                        "don't want", "do not want"])
+# a not-now or soft no, whatever intent the extractor gave it: no re-offer (bare "for now" / "şimdilik" stays neutral)
+_REOFFER_NOT_NOW_RE = _word_re(["düşünmüyorum", "karar vermeyeceğim", "almayacağım", "almayacağız", "vazgeç*",
+                                "istemiyorum", "not now", "not yet", "skip", "i'll pass", "not interested"])
 _CHANNEL_RE = {
     "email": re.compile(r"\be-?\s?(?:posta|mail)\w*|\bmail\w*|\binbox\b"),
     "whatsapp": re.compile(r"\bwhats?\s?app\w*|\bwp\b|\bsms\w*|\btext(?:ing|ed|s)?\b"),
@@ -314,6 +319,7 @@ class GateContext(BaseModel):
     reply_to: dict | None = None  # message_id, channel, intent, text, answered
     used_goals: list[str] = []  # the lead's ONCE_GOALS decisions with a status (the one being gated has none yet)
     budget_usd: float | None = None  # the lead's stated USD budget (memory.lead_memory)
+    reoffer_ok: bool = False  # db.reoffer_ok: the facts that allow the one REOFFER_GOAL offer
     budget_cap: float | None = None  # BUDGET_ALL: highest price the lead may be told (db.budget_cap)
 
 
@@ -523,7 +529,10 @@ def _violation(a: ProposedAction, ctx: GateContext, cfg: Settings) -> tuple[str,
             return "TEXT", "a post-sale touch is a fixed text without a price"
         if a.action_type == "follow_up" and has_question(a.text):
             return "BUY_ASK_ONCE", "a written post-sale message carries no question"
-    if a.action_type == "offer" and ctx.close_asked:
+    # the one exception: a single re-offer once the first offer's channel was closed by a channel-only stop
+    reoffer = (a.action_type == "offer" and a.goal == REOFFER_GOAL and cfg.CHANNEL_OPTOUT and a.source == "agent"
+               and ctx.reoffer_ok and REOFFER_GOAL not in ctx.used_goals)
+    if a.action_type == "offer" and ctx.close_asked and not reoffer:
         return "BUY_ASK_ONCE", "buy question already asked"
     # design skor-kaldiraclari 3: the agent never names a price above the lead's budget or a price it called too high
     if (cfg.BUDGET_ALL and a.source == "agent" and a.action_type != "confirm_order" and ctx.budget_cap is not None
