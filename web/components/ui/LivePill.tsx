@@ -19,6 +19,8 @@ export async function LivePill() {
     <div className="t13 flex items-center gap-2 rounded-full border border-line bg-card px-3.5 py-[7px] font-medium">
       {paused ? (
         <><span className="h-2 w-2 rounded-full bg-bad" />Duraklatıldı</>
+      ) : day === 0 ? (
+        <><span className="h-2 w-2 rounded-full bg-dim" /><span className="text-dim">Beklemede · <span className="mono">gün 0/21</span></span></>
       ) : (
         <><span className="live-dot" /><span>Canlı · <span className="mono text-dim">gün {day}/21</span></span></>
       )}

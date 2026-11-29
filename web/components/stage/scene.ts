@@ -358,7 +358,8 @@ export function createScene(canvas: HTMLCanvasElement, overlay: HTMLElement, opt
       L.world(v3); v3.project(camera);
       const x = (v3.x + 1) / 2 * W, y = (1 - v3.y) / 2 * H;
       L.el.style.transform = `translate(${x - 2.5}px,${y}px) translateY(-50%)`;
-      const show = v3.z < 1 && !placed.some((q) => Math.abs(q[0] - x) < 90 && Math.abs(q[1] - y) < 16);
+      // the .ds-league panel covers the bottom-left corner
+      const show = v3.z < 1 && !(x < 300 && y > H - 240) && !placed.some((q) => Math.abs(q[0] - x) < 90 && Math.abs(q[1] - y) < 16);
       if (show) placed.push([x, y]);
       L.el.style.opacity = show ? "1" : "0";
     }

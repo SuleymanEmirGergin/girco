@@ -18,8 +18,8 @@ export function Funnel({ f }: { f: F }) {
           const win = k === steps.length - 1;
           return (
             <div key={label}>
-              <div className={`rounded-[10px_10px_4px_4px] ${win ? "bg-accent shadow-[inset_0_0_0_2px_var(--ink)]" : "bg-ink"}`}
-                style={{ height: Math.round((150 * n) / base) + 8 }} />
+              <div className={`rounded-[10px_10px_4px_4px] ${win ? "bg-accent shadow-[inset_0_0_0_2px_var(--ink)]" : "bg-soft shadow-[inset_0_0_0_1px_var(--line)]"}`}
+                style={{ height: Math.round((72 * n) / base) + 8 }} />
               <div className="t24 mt-2.5 font-bold tabular-nums">{nf.format(n)}</div>
               <div className="t13 font-medium text-dim">{label}{k > 0 && f.leads > 0 ? ` · ${pct(n / f.leads)}` : ""}</div>
             </div>
