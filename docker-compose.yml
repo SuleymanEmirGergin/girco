@@ -54,6 +54,7 @@ services:
       LEAD_MEMORY: ${LEAD_MEMORY:-false}
       CRM_FIELDS: ${CRM_FIELDS:-false}
       CALL_HANDOFF: ${CALL_HANDOFF:-false}
+      VOICE_ROTATION: ${VOICE_ROTATION:-false}
       MATCHMAKING: ${MATCHMAKING:-false}
       KILL_FILE: /app/control/KILL
     volumes:

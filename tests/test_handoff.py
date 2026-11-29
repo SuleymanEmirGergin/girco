@@ -1,6 +1,6 @@
 import pytest
 
-from agent.handoff import disposition, handoff_channel
+from agent.handoff import disposition, handoff_channel, voice_due
 
 
 @pytest.mark.parametrize("intent,will,want", [
@@ -22,3 +22,12 @@ def test_disposition(intent, will, want):
 ])
 def test_handoff_channel(consents, want):
     assert handoff_channel(consents) == want
+
+
+@pytest.mark.parametrize("consents,touches,want", [
+    ({"voice": "ok"}, 1, True), ({"voice": "ok"}, 3, True),  # max_touches 5: 3 + call + handoff fits
+    ({"voice": "opted_out"}, 1, False), ({"whatsapp": "ok"}, 1, False), ({"voice": "unknown"}, 1, False),
+    ({"voice": "ok"}, 4, False),  # touches == max_touches - 1: no room for the handoff
+])
+def test_voice_due(consents, touches, want):
+    assert voice_due(consents, touches, 5) is want

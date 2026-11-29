@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     LEAD_MEMORY: bool = False
     CRM_FIELDS: bool = False
     CALL_HANDOFF: bool = False
+    VOICE_ROTATION: bool = False
     MATCHMAKING: bool = False
 
 
