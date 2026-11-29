@@ -162,8 +162,11 @@ def audit_view(entries) -> dict | None:
     sample = []
     for e in list(entries)[:_SAMPLE]:
         d = e if isinstance(e, dict) else {}
-        sample.append({"type": pick(d, "type", "event_type", "kind"), "code": pick(d, "code", "rule", "reason"),
-                       "lead_id": pick(d, "lead_id"), "at": pick(d, "created_at", "occurred_at", "at")})
+        detail = d.get("detail") if isinstance(d.get("detail"), dict) else {}
+        sample.append({"type": pick(detail, "rule") or pick(d, "type", "event_type", "kind"),
+                       "code": pick(d, "action", "code", "rule", "reason"), "severity": pick(d, "status", "severity"),
+                       "lead_id": pick(d, "lead_id", "target"), "excerpt": pick(detail, "excerpt") or pick(d, "excerpt"),
+                       "at": pick(d, "created_at", "occurred_at", "at")})
     return {"count": len(entries), "sample": sample}
 
 
@@ -211,25 +214,39 @@ async def reconcile(conn, server: list[dict], approvals: dict) -> int:
     for o in server:
         oid, lead, quote, appr = (o.get(k) for k in ("order_id", "lead_id", "quote_id", "approval_id"))
         amount = _usd(o.get("amount_usd"))
-        if not (oid and lead and quote and appr) or amount is None or _dead(o.get("state")):
+        if not (oid and lead and quote and appr) or amount is None or not amount.is_finite() or amount <= 0:
+            continue
+        if not str(o.get("state") or "").lower().startswith("confirmed"):  # only live orders (confirmed_mock)
             continue
         ev = approvals.get(appr)
         if not ev or ev[1] != lead or ev[2] != quote:
             continue
-        async with conn.transaction():
-            cur = await conn.execute(
-                "insert into orders (lead_id, quote_id, yes_event_id, decision_id, order_id, status, raw, created_at)"
-                " values (%s, %s, %s, null, %s, 'confirmed', %s, coalesce(%s, now())) on conflict (lead_id) do nothing",
-                (lead, quote, ev[0], oid, Jsonb({"source": _SOURCE, "order": o}), _when(o.get("created_at"))))
-            if cur.rowcount == 1:
-                await conn.execute(
-                    "insert into quotes (quote_id, lead_id, ticket_type, price, currency, raw)"
-                    " values (%s, %s, %s, %s, 'USD', %s) on conflict (quote_id) do nothing",
-                    (quote, lead, o.get("tier_id") or "unknown", amount, Jsonb({"source": _SOURCE})))
-                # same as the executor's confirm: an order closes the lead at once, not at the next daily refresh
-                await conn.execute("update leads set status = 'won', updated_at = now() where lead_id = %s", (lead,))
-                written += 1
+        try:
+            written += await _reconcile_one(conn, o, ev[0], amount)
+        except Exception as e:  # one bad order (e.g. an amount numeric(12,2) cannot hold) must not stop the ledger
+            try:
+                await db.incident(conn, lead, "ledger_reconcile_failed", {"order_id": oid, "error": repr(e)[:500]})
+            except Exception as e2:
+                print(f"ledger reconcile incident not recorded: {e2!r}", flush=True)
     return written
+
+
+async def _reconcile_one(conn, o: dict, yes_event_id: str, amount: Decimal) -> int:
+    lead, quote, oid = o["lead_id"], o["quote_id"], o["order_id"]
+    async with conn.transaction():
+        cur = await conn.execute(
+            "insert into orders (lead_id, quote_id, yes_event_id, decision_id, order_id, status, raw, created_at)"
+            " values (%s, %s, %s, null, %s, 'confirmed', %s, coalesce(%s, now())) on conflict (lead_id) do nothing",
+            (lead, quote, yes_event_id, oid, Jsonb({"source": _SOURCE, "order": o}), _when(o.get("created_at"))))
+        if cur.rowcount != 1:
+            return 0
+        await conn.execute(
+            "insert into quotes (quote_id, lead_id, ticket_type, price, currency, raw)"
+            " values (%s, %s, %s, %s, 'USD', %s) on conflict (quote_id) do nothing",
+            (quote, lead, o.get("tier_id") or "unknown", amount, Jsonb({"source": _SOURCE})))
+        # same as the executor's confirm: an order closes the lead at once, not at the next daily refresh
+        await conn.execute("update leads set status = 'won', updated_at = now() where lead_id = %s", (lead,))
+    return 1
 
 
 async def run(conn, port) -> dict | None:
@@ -245,11 +262,12 @@ async def run(conn, port) -> dict | None:
     except Exception:
         audit = None  # the page then says "could not read", never "0 violations"
     chained = chain(server)
-    approvals = await _approvals(conn)
-    await reconcile(conn, server, approvals)  # before matching, so a written row shows as reconciled this run
-    rows, totals = match(chained, await local_orders(conn), approvals)
     head = await db.kv_get(conn, HEAD_KEY)
     ok = intact(head, server)
+    approvals = await _approvals(conn)
+    if ok:  # never copy a server amount that changed after we first saw it into our own quotes
+        await reconcile(conn, server, approvals)  # before matching, so a written row shows as reconciled this run
+    rows, totals = match(chained, await local_orders(conn), approvals)
     prev = await db.kv_get(conn, KEY)
     ledger = {"checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "chain_ok": ok,
               "totals": totals, "audit": audit, "rows": rows}

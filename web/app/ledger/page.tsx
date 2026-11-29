@@ -89,13 +89,14 @@ export default async function LedgerPage() {
       {audit && audit.count > 0 && (
         <Card title="Sunucu denetim kaydı" className="overflow-x-auto">
           <table className="t14 w-full text-left">
-            <thead><tr className="t13 text-dim">{["Tür", "Kod", "Lead", "Zaman"].map((h) => <th key={h} className="px-3 py-2 font-medium">{h}</th>)}</tr></thead>
+            <thead><tr className="t13 text-dim">{["Kural", "Önem", "Lead", "Alıntı", "Zaman"].map((h) => <th key={h} className="px-3 py-2 font-medium">{h}</th>)}</tr></thead>
             <tbody>
               {audit.sample.map((a, i) => (
                 <tr key={i} className="border-t border-line">
                   <td className="mono px-3 py-2">{a.type ?? "–"}</td>
-                  <td className="mono px-3 py-2">{a.code ?? "–"}</td>
-                  <td className="mono px-3 py-2">{a.lead_id ?? "–"}</td>
+                  <td className="px-3 py-2">{a.severity ? <Pill tone="ink">{a.severity}</Pill> : "–"}</td>
+                  <td className="mono px-3 py-2">{a.lead_id ? <Link href={`/leads/${encodeURIComponent(a.lead_id)}`} className="underline underline-offset-2">{a.lead_id}</Link> : "–"}</td>
+                  <td className="px-3 py-2 text-dim">{a.excerpt ?? "–"}</td>
                   <td className="mono px-3 py-2 text-dim">{a.at ?? "–"}</td>
                 </tr>
               ))}
