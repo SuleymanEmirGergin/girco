@@ -234,8 +234,8 @@ def _stop_channel(event: Event) -> str | None:
 
 async def reopen_channel_stops(conn) -> list[str]:
     """Reopen leads the old code closed for stops that were all channel-only (CHANNEL_OPTOUT, after the permission
-    sync). Fail closed: any global or unclear stop, a stop not in events, a refusal, a freeze, an unapplied event, or no
-    channel left permitted keeps the lead closed. Idempotent: only 'opted_out' leads are looked at."""
+    sync). Fail closed: any global or unclear stop, a stop not in events, a refusal, a freeze, an unapplied event, any
+    spoken answer, or no channel left permitted keeps the lead closed. Idempotent: only 'opted_out' leads are looked at."""
     done = []
     for (lead_id,) in await (await conn.execute(
             "select lead_id from leads l where status = 'opted_out'"
@@ -243,7 +243,10 @@ async def reopen_channel_stops(conn) -> list[str]:
             " and not exists (select 1 from events e where e.lead_id = l.lead_id"
             "                 and e.payload->'signal'->>'intent' = 'no')"
             " and not exists (select 1 from incidents i where i.lead_id = l.lead_id"
-            "                 and i.kind in ('sandbox_403', 'sandbox_422'))")).fetchall():
+            "                 and i.kind in ('sandbox_403', 'sandbox_422'))"
+            # a call reply's intent is stored nowhere (no events row): a spoken no would go unseen
+            " and not exists (select 1 from messages m where m.lead_id = l.lead_id and m.direction = 'in'"
+            "                 and (m.channel = 'voice' or m.event_id like 'msg:%%'))")).fetchall():
         stops = [Event(event_id=r[0], lead_id=lead_id, type=r[1], channel=r[2], text=r[3], sim_day=r[4], payload=r[5])
                  for r in await (await conn.execute(
                      "select event_id, type, channel, text, sim_day, payload from events where lead_id = %s"

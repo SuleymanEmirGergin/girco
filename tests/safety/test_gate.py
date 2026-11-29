@@ -801,7 +801,9 @@ def test_trust_nudge_never_restates_a_price_above_the_budget():
 
 @pytest.mark.parametrize("text, inbound, expected", [
     # channel-only, Turkish
-    ("Lütfen bu kanaldan benimle bir daha iletişime geçmeyin.", "email", "email"),
+    ("Lütfen bu kanaldan benimle bir daha iletişime geçmeyin.", "email", "email"),  # the live leads' words
+    ("Lütfen bu kanaldan benimle bir daha iletişime geçmeyin.", "whatsapp", "whatsapp"),
+    ("Beni bir daha aramayın", "voice", "voice"),
     ("Buradan yazmayın lütfen", "whatsapp", "whatsapp"),
     ("E-postayla değil lütfen", "email", "email"),
     ("Bana e-posta atmayın", "whatsapp", "email"),  # the named channel, not the one it came on
@@ -813,8 +815,8 @@ def test_trust_nudge_never_restates_a_price_above_the_budget():
     ("Not on this channel, please.", "whatsapp", "whatsapp"),
     ("not by email please", "whatsapp", "email"),
     ("Stop emailing me", "email", "email"),
+    ("stop emailing me", "whatsapp", "email"),
     ("Don't text me", "email", "whatsapp"),
-    ("Please don't message me here", "whatsapp", "whatsapp"),
     ("Don't email me anymore", "email", "email"),
     # global
     ("Bana hiç yazmayın", "email", None),
@@ -833,6 +835,27 @@ def test_trust_nudge_never_restates_a_price_above_the_budget():
     ("E-postayla değil, WhatsApp'tan yazın", "email", None),
     ("Buradan yazmayın, arayın", "whatsapp", None),
     ("Do not contact me on any channel", "email", None),
+    ("Please don't message me here", "whatsapp", None),  # "message" is no channel name: every channel
+    # other channels or ways, a generic contact verb: global (review of 9a01442)
+    ("bu kanaldan ya da başka bir kanaldan yazmayın", "email", None),
+    ("bu kanaldan da diğerlerinden de yazmayın", "email", None),
+    ("buradan yazmayın, başka yerden de yazmayın", "whatsapp", None),
+    ("bu kanaldan iletişime geçmeyin. başka kanallardan da.", "email", None),
+    ("mail atmayın, başka yerden de ulaşmayın", "email", None),
+    ("e-posta göndermeyin; ayrıca başka bir yoldan da ulaşmayın", "email", None),
+    ("whatsapp'tan yazma, başka yerden de yazma", "whatsapp", None),
+    ("bu adrese yazmayın, bu konuyu kapatın", "email", None),
+    ("stop emailing me. also stop contacting me", "email", None),
+    ("stop emailing me, don't contact me", "email", None),
+    ("stop emailing, other channels too", "email", None),
+    ("stop emailing me, contact me nowhere", "email", None),
+    ("no emails please, nor anything else", "email", None),
+    ("stop sending me emails and messages", "email", None),
+    ("no more emails, no more messages", "email", None),
+    ("don't email me again, or message me", "email", None),
+    ("stop texting me, and don't try other ways", "whatsapp", None),
+    ("stop emailing me, I'm done with you", "email", None),
+    ("email me no more, I want nothing from you", "email", None),
 ])
 def test_stop_scope(text, inbound, expected):
     assert stop_scope(text, inbound) == expected

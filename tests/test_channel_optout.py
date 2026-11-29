@@ -304,11 +304,14 @@ async def test_a_lead_closed_for_a_channel_stop_is_reopened_once(env):
     assert len(port.sent_to("L1", "confirm")) == 1 and status(env) == "won"
 
 
-@pytest.mark.parametrize("why", ["global", "refusal", "no_channel_left", "flag_off"])
+@pytest.mark.parametrize("why", ["global", "refusal", "spoken_refusal", "no_channel_left", "flag_off"])
 async def test_a_lead_closed_for_good_stays_closed(env, why):
     extra = {"global": [[ev("e3", "L1", "Bana hiç yazmayın", channel="whatsapp", day=0)]],
              "refusal": [[ev("e3", "L1", "hayır", channel="whatsapp", day=0)]]}.get(why, [])
     ctx, port = await closed_by_old_code(env, *extra)
+    if why == "spoken_refusal":  # a no on a call: its intent lives on no events row, the text has no refusal word
+        env.conn.execute("insert into messages (lead_id, channel, direction, text, sim_day, event_id)"
+                         " values ('L1', 'voice', 'in', 'şimdilik düşünmüyorum', 0, 'msg:99')")
     if why == "no_channel_left":
         port.leads = [lead("L1", ())]  # opted_out_all on the server
     if why == "flag_off":
