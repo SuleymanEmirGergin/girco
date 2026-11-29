@@ -294,6 +294,32 @@ export async function getFunnel(): Promise<{ leads: number; engaged: number; off
   return { leads: r.leads, engaged: r.engaged, offered: r.offered, won: r.won, refused: r.refused, optedOut: r.opted_out };
 }
 
+export type EvalResult = { scenario_id: string; lead_id: string | null; assertion: string | null; pass: boolean; score: number | null; failed: string[]; violations: number };
+export type EvalState = {
+  titles?: Record<string, string>;
+  latest?: { run_id?: string; evaluated_at?: string; fetched_at: string; metrics: Record<string, number | null>; results: EvalResult[] };
+  history?: { at: string; passed: number; total: number }[];
+};
+
+// Written by agent/evaluate.py (one kv key); null until the first snapshot.
+export async function getEval(): Promise<EvalState | null> {
+  const [r] = await q<{ value: EvalState }>(`select value from kv where key = 'eval'`);
+  return r?.value ?? null;
+}
+
+export type RankRow = LeadRow & { tier: string | null; amount: number | null; currency: string | null };
+
+// orders.lead_id is unique, so a lead has at most one confirmed order: a plain left join keeps each lead once.
+export async function getLeadRanking(): Promise<RankRow[]> {
+  return q<RankRow>(
+    `select l.*, qt.ticket_type as tier, qt.price::float8 as amount, qt.currency
+       from (${LEAD_SELECT}) l
+       left join orders o on o.lead_id = l.lead_id and o.status = 'confirmed'
+       left join quotes qt on qt.quote_id = o.quote_id
+      order by qt.price desc nulls last, (l.status in ('refused','opted_out','frozen')), l.p_yes desc nulls last, l.lead_id
+      limit 100`);
+}
+
 export async function getStory(): Promise<{
   lead_id: string; timeline: { at: string; sim_day: number; channel: string | null; direction: string; text: string | null }[];
 } | null> {

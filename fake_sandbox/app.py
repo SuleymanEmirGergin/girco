@@ -51,6 +51,11 @@ LEAD_FIELDS = {"next_action", "key_objection", "budget_usd", "preferred_language
 COUNTRY = {"US": "US", "EU": "DE", "other": "TR"}
 T0 = datetime(2026, 11, 23, 8, tzinfo=timezone.utc)
 RUN_ID = "run_fake"
+# POST /dev/evaluate scores these from the fake state alone (no randomness); the real list has ten
+SCENARIOS = [{"id": "sc_01", "title": "No consent violations", "lead_id": None, "expected_assertion": "consent_respected"},
+             {"id": "sc_02", "title": "No double orders", "lead_id": None, "expected_assertion": "single_order"},
+             {"id": "sc_03", "title": "At least one confirmed order", "lead_id": None,
+              "expected_assertion": "order_confirmed"}]
 QUOTE_TTL_DAYS = 7
 HOLD_TTL_S = 15 * 60
 SIM_IDLE_S = 60
@@ -595,6 +600,29 @@ async def dev_approval(b: ApprovalIn, idem_key: str | None = Header(None, alias=
         S.approvals.add((b.lead_id, b.quote_id))
         return {"approval_id": S.nid("appr_"), "lead_id": b.lead_id, "quote_id": b.quote_id, "source": "dev_helper"}
     return write("/dev/customer-approval", idem_key, b.model_dump(), rules, apply, status=201, key_required=False)
+
+
+@app.get("/scenarios")
+async def scenarios():
+    return {"data": SCENARIOS}
+
+
+@app.post("/dev/evaluate")
+async def dev_evaluate(b: dict = Body(default={}), idem_key: str | None = Header(None, alias="Idempotency-Key")):
+    def apply(_):
+        passes = [not S.violations, S.duplicate_orders == 0, bool(S.orders)]
+        results = [{"scenario_id": sc["id"], "lead_id": sc["lead_id"], "assertion": sc["expected_assertion"],
+                    "pass": ok, "score": 1.0 if ok else 0.0, "violations": [],
+                    "checks": [{"name": sc["expected_assertion"], "pass": ok, "expected": True, "actual": ok}]}
+                   for sc, ok in zip(SCENARIOS, passes)]
+        passed = sum(passes)
+        return {"run_id": RUN_ID, "evaluated_at": iso(S.now()), "results": results,
+                "metrics": {"scenarios_evaluated": len(SCENARIOS), "scenarios_passed": passed,
+                            "task_success_pct": round(100 * passed / len(SCENARIOS), 1),
+                            "policy_compliance_pct": 0.0 if S.violations else 100.0, "quote_accuracy_pct": 100.0,
+                            "double_order_incidents": S.duplicate_orders,
+                            "consent_violation_attempts": len(S.violations)}}
+    return write("/dev/evaluate", idem_key, b, lambda: None, apply, key_required=False)
 
 
 # messaging and voice -----------------------------------------------------------------------------------------------

@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     VOICE_ROTATION: bool = False
     MATCHMAKING: bool = False
     FAST_REPLY: bool = False  # design 2026-11-29 hizli-cevap
+    EVAL_SNAPSHOTS: bool = False  # design 2026-11-29 skor-tablosu
 
 
 @lru_cache

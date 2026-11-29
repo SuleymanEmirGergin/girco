@@ -549,3 +549,16 @@ async def test_end_call_keeps_a_newer_live_session(sb):
     sb._live_sim["lead_001"] = "sim_2"
     await sb.end_call("lead_001", "sim_1", "completed", "k")
     assert sb._live_sim == {"lead_001": "sim_2"}
+
+
+@respx.mock
+async def test_evaluate_posts_an_empty_body_with_the_key(sb):
+    route = respx.post(f"{BASE}/dev/evaluate").mock(return_value=httpx.Response(200, json={"metrics": {}}))
+    assert await sb.evaluate("eval-7") == {"metrics": {}}
+    assert route.calls.last.request.headers["Idempotency-Key"] == "eval-7" and body(route) == {}
+
+
+@respx.mock
+async def test_list_scenarios_returns_the_data(sb):
+    respx.get(f"{BASE}/scenarios").mock(return_value=httpx.Response(200, json={"data": [{"id": "sc_01"}]}))
+    assert await sb.list_scenarios() == [{"id": "sc_01"}]

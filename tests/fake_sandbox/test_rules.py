@@ -366,3 +366,20 @@ def test_matchmaking_request_on_a_full_or_unknown_slot_is_refused(client):
     r = post(client, "/matchmaking-requests", {"lead_id": lead_id, "slot_id": "meet_99"})
     assert r.status_code == 404 and code(r) == "SLOT_NOT_FOUND"
     assert client.get("/matchmaking-requests").json()["data"] == []
+
+
+def test_scenarios_and_evaluate_follow_the_fake_state(client):
+    assert [s["id"] for s in client.get("/scenarios").json()["data"]] == ["sc_01", "sc_02", "sc_03"]
+    r = client.post("/dev/evaluate", json={})  # no key: allowed
+    assert r.status_code == 200
+    assert [x["pass"] for x in r.json()["results"]] == [True, True, False]  # no order yet
+    assert r.json()["metrics"]["scenarios_passed"] == 2 and r.json()["run_id"] == mod.RUN_ID
+    lead_id, _ = a_lead(client)
+    qid = quote(client, lead_id)
+    assert post(client, "/dev/customer-approval", {"lead_id": lead_id, "quote_id": qid}).status_code == 201
+    assert post(client, "/orders/confirm", {"quote_id": qid, "hold_id": hold(client, qid)}).status_code == 201
+    r1 = post(client, "/dev/evaluate", {}, key="eval-1")
+    r2 = post(client, "/dev/evaluate", {}, key="eval-1")
+    assert [x["pass"] for x in r1.json()["results"]] == [True, True, True]
+    assert r1.json()["metrics"]["task_success_pct"] == 100.0
+    assert r2.json() == r1.json() and r2.headers["Idempotent-Replayed"] == "true"
