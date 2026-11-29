@@ -35,7 +35,7 @@ from agent.panel import answer_panel, why_rows
 from agent.safety import gatelog
 from agent.safety.gate import (
     ONCE_GOALS, PRICE_PLACEHOLDER, ApprovedAction, Denial, asks_price, check, check_text, fast_reply_target,
-    fill_price, has_question, has_urgency, idem_key, nudge_target, winback_target,
+    fill_price, has_question, has_urgency, idem_key, nudge_target, ungrounded_travel, winback_target,
 )
 from agent.twin.beliefs import ATTRS, Belief, from_json, prior_for, silence_update, update
 from agent.twin.policy import CLOSED_STATUSES, Decision, PolicyConfig, channel_key, choose
@@ -635,7 +635,8 @@ async def _text(ctx: Ctx, lead_ctx: dict, goal: str, action_type: str, channel: 
         # a nudge asks nothing, pushes nothing and always names the price (design daha-cok-satis 7)
         fast_bad = fast_bad or goal in ONCE_GOALS and (
             has_question(text) or PRICE_PLACEHOLDER not in text or has_urgency(text))
-        if not fast_bad and check_text(text) is None and (await lint_text(ctx.llm, text, ctx.policies))[0]:
+        if not fast_bad and check_text(text) is None and ungrounded_travel(
+                text, ctx.policies.get("facts", "")) is None and (await lint_text(ctx.llm, text, ctx.policies))[0]:
             return text
     return fb
 
@@ -835,7 +836,7 @@ async def _call(ctx: Ctx, conn, lead_id: str, d: Decision, st: TickStats | None 
     status, first_a, last_a = "done", None, None
     for turn in range(MAX_CALL_TURNS):
         step = await call_step(ctx.llm, transcript, lead_ctx, lang, ctx.policies.get("facts", ""))
-        if check_text(step.utterance):
+        if check_text(step.utterance) or ungrounded_travel(step.utterance, ctx.policies.get("facts", "")):
             step = closing
         wants_price = step.propose == "quote" or PRICE_PLACEHOLDER in step.utterance
         if wants_price and d.action_type != "offer" and await _close_asked(conn, lead_id):

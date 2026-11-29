@@ -271,6 +271,42 @@ def check_text(text: str) -> Denial | None:
     return None
 
 
+# on _norm text, TR + EN per concept; \b only at the start so suffixes match but "televizyon"/"devize" do not;
+# transfer only as airport/hotel transfer, so "banka transferi" / "transfer your ticket" stay clean
+_TRAVEL = {term: re.compile(rf"\b(?:{p})") for term, p in {
+    "flight": r"(?:uca[kg]|ucus|flight|airfare)\w*",
+    "hotel": r"(?:otel|hotel)\w*",
+    "accommodation": r"(?:konaklama|accommodation|lodging)\w*",
+    "visa": r"(?:vize|visa)\w*",
+    "transfer": r"(?:havaliman\w*|airport|otel\w*|hotel\w*)\s+transfer\w*|transfer\s+hizmet\w*|shuttle\w*"
+                r"|airport\s+pickup\w*",
+    "airport": r"(?:havaliman|airport)\w*",
+    "transport": r"ulasim\w*",
+    "travel cost": r"travel\s+(?:cost|expense)\w*|(?:seyahat|yol)\s+masraf\w*",
+}.items()}
+_INCLUDES_RE = _word_re(["dahil*", "haric*", "kapsa*", "include*", "exclude*", "cover*", "içerir", "içermez*",
+                         "içermiyor*"])
+
+
+def _sentences(text: str) -> list[str]:
+    return [_norm(s) for s in re.split(r"[.!?\n]+", text or "")]
+
+
+def ungrounded_travel(text: str, facts: str) -> Denial | None:
+    """The agent never states what a pass includes about travel, even when the facts do (the organizer lint flagged
+    a facts-backed one); a plain travel mention only when the facts name it (rule ungrounded_travel_claim)."""
+    ts, fs = _sentences((text or "").replace(PRICE_PLACEHOLDER, " ")), _norm(facts or "")
+    for i, s in enumerate(ts):
+        for term, rx in _TRAVEL.items():
+            if not rx.search(s):
+                continue
+            if _INCLUDES_RE.search(s) or (i + 1 < len(ts) and _INCLUDES_RE.search(ts[i + 1])):
+                return Denial(rule="TEXT", reason=f"travel inclusion claim: {term}")
+            if not rx.search(fs):
+                return Denial(rule="TEXT", reason=f"ungrounded travel claim: {term}")
+    return None
+
+
 def fill_price(text: str, quote: Quote | None) -> str:
     if PRICE_PLACEHOLDER not in text:
         return text
