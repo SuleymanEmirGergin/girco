@@ -179,6 +179,27 @@ async def test_list_leads_joins_run_state_permissions(sb):
 
 
 @respx.mock
+async def test_list_orders_merges_pages_with_the_limit(sb):
+    route = respx.get(f"{BASE}/orders").mock(side_effect=[
+        httpx.Response(200, json={"data": [{"order_id": "o1"}], "next_cursor": "n", "has_more": True}),
+        httpx.Response(200, json={"data": [{"order_id": "o2"}], "next_cursor": None, "has_more": False})])
+    assert await sb.list_orders() == [{"order_id": "o1"}, {"order_id": "o2"}]
+    assert route.calls[0].request.url.params["limit"] == "200"
+    assert route.calls[1].request.url.params["cursor"] == "n"
+
+
+@respx.mock
+async def test_list_audit_uses_the_run_id_from_me_and_merges_pages(sb):
+    respx.get(f"{BASE}/me").mock(return_value=httpx.Response(200, json={"team_id": "t", "run_id": "run_1"}))
+    route = respx.get(f"{BASE}/runs/run_1/audit").mock(side_effect=[
+        httpx.Response(200, json={"data": [{"type": "a"}], "next_cursor": "n", "has_more": True}),
+        httpx.Response(200, json={"data": [{"type": "b"}], "next_cursor": None, "has_more": False})])
+    assert await sb.list_audit() == [{"type": "a"}, {"type": "b"}]
+    assert route.calls[0].request.url.params["limit"] == "200"
+    assert route.calls[1].request.url.params["cursor"] == "n"
+
+
+@respx.mock
 async def test_policies_merge_tickets_no_approval_cheapest_first(sb):
     respx.get(f"{BASE}/policies").mock(return_value=httpx.Response(200, json={"guarantees_forbidden": True,
                                                                               "ticket_hold_minutes": 15}))

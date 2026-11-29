@@ -483,6 +483,16 @@ async def matchmaking(b: MatchmakingIn, idem_key: str | None = Header(None, alia
     return write("/matchmaking-requests", idem_key, b.model_dump(), rules, apply, status=201)
 
 
+@app.get("/orders")
+async def orders_list():
+    return {"data": list(S.orders.values()), "next_cursor": None, "has_more": False}
+
+
+@app.get("/runs/{run_id}/audit")
+async def audit_list(run_id: str):
+    return {"data": S.violations, "next_cursor": None, "has_more": False}
+
+
 @app.get("/matchmaking-requests")
 async def matchmaking_list():
     return {"data": S.matchmaking[::-1]}  # newest first
@@ -559,7 +569,8 @@ async def confirm(b: ConfirmIn, idem_key: str | None = Header(None, alias="Idemp
         o = {"order_id": S.nid("order_"), "lead_id": q["lead_id"], "tier_id": q["tier_id"], "quantity": q["quantity"],
              "amount_usd": q["final_price_usd"],
              "state": "pending_approval" if tier["requires_approval"] else "confirmed_mock",
-             "payment_status": "not_charged"}
+             "payment_status": "not_charged", "quote_id": q["quote_id"], "hold_id": h["hold_id"],
+             "created_at": iso(S.now()), **({"approval_id": b.approval_id} if b.approval_id else {})}
         S.orders[q["lead_id"]] = o
         q["state"], h["state"] = "accepted", "converted"
         S.stage[q["lead_id"]] = "booked"
