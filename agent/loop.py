@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 from psycopg.types.json import Jsonb
 
-from agent import db, matchmaking, memory
+from agent import db, ledger, matchmaking, memory
 from agent.config import Settings
 from agent.contracts import (
     Event, ProposedAction, SandboxFatal, SandboxForbidden, SandboxPort, SandboxRetryable,
@@ -209,6 +209,7 @@ async def run_forever(settings: Settings) -> None:
         ctx = await boot(settings, pool, port, llm)
         while True:
             try:
+                await ledger.refresh(ctx)
                 if ctx.sim_day >= settings.SIM_DAYS:
                     async with pool.connection() as conn:
                         await _step(conn, "panel_failed", _panel(ctx, conn))

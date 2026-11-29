@@ -165,6 +165,30 @@ export async function getGate() {
   return { denials, total: Number(c.total), approved: Number(c.approved), brokenAt, headOk, byRule };
 }
 
+export type LedgerRow = {
+  quote_id: string | null; order_id: string | null; lead_id: string | null; amount_usd: string | null; approval_id: string | null; state: string | null;
+  payment_status: string | null; created_at: string | null; status: "matched" | "mismatch" | "missing_local" | "missing_server";
+  diff: string[]; yes_event_id: string | null; yes_kind: "approval" | "call" | null; prev_hash: string | null; hash: string | null;
+};
+export type Ledger = {
+  checked_at: string; chain_ok: boolean;
+  totals: { orders: number; matched: number; usd: string; matched_usd: string; all_yes: boolean; mismatch?: number; missing_server?: number };
+  audit: { count: number; sample: { type: string | null; code: string | null; lead_id: string | null; at: string | null }[] } | null;
+  rows: LedgerRow[];
+};
+
+// Link check only (like getGate): prev_hash links, last hash == ledger_head. SHA is not recomputed here.
+export async function getLedger(): Promise<{ ledger: Ledger | null; chainOk: boolean }> {
+  const kv = await q<{ key: string; value: unknown }>(`select key, value from kv where key in ('ledger','ledger_head')`);
+  const l = kv.find((r) => r.key === "ledger") as { value: Ledger } | undefined;
+  if (!l) return { ledger: null, chainOk: false };
+  const h = kv.find((r) => r.key === "ledger_head") as { value: { n?: number; hash?: string } } | undefined;
+  const chained = l.value.rows.filter((r) => r.hash);
+  const linked = chained.every((r, i) => r.prev_hash === (i === 0 ? null : chained[i - 1].hash));
+  const headOk = h ? (chained.length === h.value.n && (chained.length === 0 || chained[chained.length - 1].hash === h.value.hash)) : chained.length === 0;
+  return { ledger: l.value, chainOk: l.value.chain_ok && linked && headOk };
+}
+
 export async function getBrierSeries() {
   return q<{ sim_day: number; avg: number; n: string }>(
     `select sim_day, avg(brier)::float as avg, count(*)::text as n from decisions where brier is not null group by sim_day order by sim_day`);

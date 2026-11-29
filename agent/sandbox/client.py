@@ -403,3 +403,13 @@ class HttpSandbox(SandboxPort):
         reqs, _ = await self._pages("/matchmaking-requests", {})
         return _mapped(lambda: [{**_match(r), "lead_id": r.get("lead_id"), "slot_id": r.get("slot_id")}
                                 for r in reqs], reqs)
+
+    async def list_orders(self) -> list[dict]:
+        """Raw order dicts as the server shows them (read-only, for the proof ledger)."""
+        items, _ = await self._pages("/orders", {"limit": PAGE_LIMIT})
+        return items
+
+    async def list_audit(self) -> list[dict]:
+        """Raw server audit entries; the shape is not in the OpenAPI, so they stay opaque dicts."""
+        items, _ = await self._pages(f"/runs/{await self._run()}/audit", {"limit": min(PAGE_LIMIT, 200)})  # server caps at 200
+        return items
