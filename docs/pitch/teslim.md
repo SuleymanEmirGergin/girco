@@ -8,7 +8,7 @@ Rakamlar: canlı koşu, 29.11 09:35 UTC ölçümü. Koşu bitince (11:20 UTC) g�
 |---|---|
 | Canlı demo | http://f7iarhovkkyidqwfodytzmpy.31.70.83.9.sslip.io/ |
 | Sunum (deck) | https://claude.ai/artifact/Xp9TgAbimhuU9qNZ4oKnFq |
-| Kod | https://github.com/SuleymanEmirGergin/girco (şu an **private**; jüri erişimi isteniyorsa repo açılmalı ya da kişi eklenmeli) |
+| Kod | https://github.com/SuleymanEmirGergin/girco (public) |
 | Demo videosu | hazırlanıyor (11:30 UTC ilk sürüm) |
 
 ## Tek cümle
