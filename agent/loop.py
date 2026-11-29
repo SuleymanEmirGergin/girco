@@ -29,7 +29,7 @@ from agent.llm.extract import extract_signal
 from agent.llm.lint import lint_text
 from agent.llm.provider import LLM
 from agent.llm.templates import fallback_message
-from agent.llm.write import _fb, pick_lang, thread_lang, write_message
+from agent.llm.write import BILINGUAL, _fb, bilingual_lang, bilingual_ok, pick_lang, thread_lang, write_message
 from agent.memory import budget_from
 from agent.panel import answer_panel, why_rows
 from agent.safety import gatelog
@@ -619,7 +619,23 @@ async def _lead_ctx(ctx: Ctx, conn, lead_id: str, thread: bool = False) -> dict:
             " and m.direction = 'in' order by m.id desc limit 5) from leads l where lead_id = %s", (lead_id,))).fetchone())
         if (lang := thread_lang(texts, persona_lang)) is not None:
             out["dominant_lang"] = lang
+    if ctx.settings.BILINGUAL_MODE:
+        if bl := await _bilingual(ctx, conn, lead_id):
+            out["dominant_lang"] = bl
+        elif out.get("dominant_lang") == "mixed":  # so every bilingual message carries one buy question
+            out["dominant_lang"] = BILINGUAL
     return out
+
+
+async def _bilingual(ctx: Ctx, conn, lead_id: str) -> str | None:
+    """BILINGUAL_MODE: "bilingual", or the one language the lead asked for, else None (flag off: always None)."""
+    if not ctx.settings.BILINGUAL_MODE:
+        return None
+    persona_lang, also_speaks, texts = (await (await conn.execute(
+        "select persona->>'lang', persona->'also_speaks', array(select m.text from messages m"
+        " where m.lead_id = l.lead_id and m.direction = 'in' order by m.id desc limit 50)"
+        " from leads l where lead_id = %s", (lead_id,))).fetchone())
+    return bilingual_lang(texts, persona_lang or ctx.settings.DEFAULT_LANG, also_speaks)
 
 
 async def _text(ctx: Ctx, lead_ctx: dict, goal: str, action_type: str, channel: str, lang: str) -> str:
@@ -635,6 +651,7 @@ async def _text(ctx: Ctx, lead_ctx: dict, goal: str, action_type: str, channel: 
         # a nudge asks nothing, pushes nothing and always names the price (design daha-cok-satis 7)
         fast_bad = fast_bad or goal in ONCE_GOALS and (
             has_question(text) or PRICE_PLACEHOLDER not in text or has_urgency(text))
+        fast_bad = fast_bad or pick_lang(lead_ctx, lang) == BILINGUAL and not bilingual_ok(text, action_type)
         if not fast_bad and check_text(text) is None and (await lint_text(ctx.llm, text, ctx.policies))[0]:
             return text
     return fb
@@ -827,13 +844,19 @@ async def _call(ctx: Ctx, conn, lead_id: str, d: Decision, st: TickStats | None 
     it to be newer than the quote). close_asked is set before a priced turn is sent. Outside the offer call, a turn
     that wants the price after the buy question was already asked is replaced by the closing template.
     """
-    lang, lead_ctx = await _lang(ctx, conn, lead_id), await _lead_ctx(ctx, conn, lead_id)
+    base, lead_ctx = await _lang(ctx, conn, lead_id), await _lead_ctx(ctx, conn, lead_id)
+    lang = base  # the persona's language; the extractor always gets it
     goal = f"{d.action_type}:{d.goal}"  # the first turn keeps the policy's action, e.g. offer:investor
     lead_ctx["goal"] = goal
     closing = CallStep(utterance=fallback_message("human", "voice", lang), propose="end")
     call_id, transcript, last_in, last_in_turn, priced_turn = None, [], None, -1, None
     status, first_a, last_a = "done", None, None
     for turn in range(MAX_CALL_TURNS):
+        if ctx.settings.BILINGUAL_MODE:  # a spoken English answer or "Türkçe konuşalım" changes the next turn
+            if bl := await _bilingual(ctx, conn, lead_id):
+                lead_ctx["dominant_lang"] = bl  # the context agrees with the language line
+            lang = bl or base
+            closing = CallStep(utterance=fallback_message("human", "voice", lang), propose="end")
         step = await call_step(ctx.llm, transcript, lead_ctx, lang, ctx.policies.get("facts", ""))
         if check_text(step.utterance):
             step = closing
@@ -881,7 +904,7 @@ async def _call(ctx: Ctx, conn, lead_id: str, d: Decision, st: TickStats | None 
         call_id = res.call_id
         transcript += [{"role": "agent", "text": step.utterance}, {"role": "lead", "text": res.reply_text}]
         intent = None
-        if res.reply_text and (got := await _call_reply(ctx, conn, lead_id, did, lang)):
+        if res.reply_text and (got := await _call_reply(ctx, conn, lead_id, did, base)):
             last_in, last_in_turn, intent = got, turn, got["intent"]
         if intent in ("no", "opt_out"):
             break

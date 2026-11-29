@@ -5,6 +5,7 @@ from pydantic import BaseModel
 
 from agent.llm.provider import LLM, Abstain, BudgetExceeded
 from agent.llm.templates import fallback_message
+from agent.safety.gate import QUESTION_MARKS, _norm
 
 SYSTEM = (
     "You write one short outbound sales message for a startup event ticket, in the requested language. "
@@ -97,6 +98,92 @@ def thread_lang(texts: list[str], persona_lang: str | None) -> str | None:
 MIXED_INSTRUCTION = ("Turkish and English: first the complete message in Turkish, then the same complete message in "
                      "English, separated by a blank line; never mix the two languages inside a sentence")
 
+# design skor-kaldiraclari 1: a Turkish-primary lead that speaks or writes English gets both languages
+BILINGUAL = "bilingual"
+BILINGUAL_INSTRUCTION = MIXED_INSTRUCTION + (
+    "; both parts state the same facts, and {{price}} appears in both parts or in neither; if the message asks "
+    "the customer to buy, ask that purchase question exactly once, as the last sentence of the Turkish part, and "
+    "end the English part with a plain sentence on how to go ahead (replying 'yes' is enough) with no question mark")
+# words that are also Turkish (can, on, in, bit, ...) or settled loanwords (startup, online) are left out on purpose
+_EN_MORE = re.compile(r"\b(for|with|about|this|that|there|they|their|have|does|from|when|where|which|we|your|our|me|"
+                      r"if|any|some|more|very|too|could|should|need|want|just|also|really|event|session|travel|cost|"
+                      r"high|worth|flight|hotel)\b", re.I)
+
+
+def has_english(text: str) -> bool:
+    """At least two English word hits, whichever language wins the message (so "no" or "Thanks!" alone is not)."""
+    return len(_EN.findall(text)) + len(_EN_MORE.findall(text)) >= 2
+
+
+_LN = {"tr": r"(?:turkce|turkish)", "en": r"(?:ingilizce|english)"}
+_REQ_TR = (r"(?:olarak\s+)?(?:yaz(?:in|iniz|alim|ar\s+misiniz|abilir\s+misiniz)"
+           r"|konus(?:alim|un|unuz|ur\s+musunuz|abilir\s+miyiz)|devam|yeterli|olsun|lutfen|rica)\b")
+_NOT_TR = (r"(?:olarak\s+)?(?:yazmayin|yazmayiniz|konusmayin|konusmayalim|istemiyorum|olmasin"
+           r"|anlamiyorum|bilmiyorum)\b")
+_EN_VERB = r"(?:write|reply|respond|answer|speak|talk|continue|message|text|communicate)"
+_ASK = {k: re.compile(rf"\b{x}\s+{_REQ_TR}|\blutfen\s+(?:sadece|yalnizca|yalniz)\s+{x}\b|\bswitch\s+to\s+{x}\b"
+                      rf"|\b(?:let's|can\s+we|could\s+we|can\s+you|could\s+you|please)\s+(?:speak|talk|use|write)\s+{x}\b")
+        for k, x in _LN.items()}
+# these also read as questions about the event ("Are the talks English only?"): in a question they need _POLITE
+_ASK_WEAK = {k: re.compile(rf"\b{x}\s+only\b|\bonly\s+(?:in\s+)?{x}\s*,?\s*(?:please|pls)\b|\b{x}\s*,?\s*(?:please|pls)\b"
+                           rf"|\b{_EN_VERB}\s+(?:(?:to|with)\s+me\s+)?(?:only\s+|just\s+)?in\s+{x}\b")
+             for k, x in _LN.items()}
+_POLITE = re.compile(r"\b(?:(?:can|could|would|will)\s+(?:you|we)|please|let's|why\s+don't\s+you)\b")
+_NOT = {k: re.compile(rf"\b{x}\s+{_NOT_TR}"
+                      rf"|\b(?:don't|do\s+not|can't|cannot)\s+(?:speak|understand|read|know)\s+(?:any\s+)?{x}\b")
+        for k, x in _LN.items()}
+# a negation only in the word or two right before the hit: "no problem, please reply in English" is a request
+_NEG_BEFORE = re.compile(r"\b(?:no|not|don't|do\s+not|stop|without)\s+(?:(?!you\b)\w+\s+)?$")
+_OTHER = {"tr": "en", "en": "tr"}
+_SENTENCE = re.compile(r"[^.!?？؟]+[.!?？؟]*")
+
+
+def lang_request(text: str) -> str | None:
+    """The one language the customer explicitly asks for ("tr" / "en"); a question about the event is not one."""
+    n = _norm(text)
+    for x in ("tr", "en"):
+        if _NOT[x].search(n):  # before the both-names rule: "I don't speak Turkish, please write in English"
+            return _OTHER[x]
+    if all(re.search(x, n) for x in _LN.values()):
+        return None  # "both Turkish and English please" is not a single-language request
+    for s in _SENTENCE.findall(n):
+        weak = not any(q in s for q in QUESTION_MARKS) or _POLITE.search(s)
+        for x in ("tr", "en"):
+            if m := _ASK[x].search(s) or (weak and _ASK_WEAK[x].search(s)):
+                return _OTHER[x] if _NEG_BEFORE.search(s[:m.start()]) else x
+    return None
+
+
+_LANG_PREFIX = {"tr": ("tr", "tur"), "en": ("en", "ing")}
+
+
+def _is_lang(x, code: str) -> bool:
+    return _norm(str(x or "")).strip().startswith(_LANG_PREFIX[code])
+
+
+def bilingual_lang(texts: list[str], persona_lang: str | None, also_speaks) -> str | None:
+    """texts newest first: the newest explicit request wins; else "bilingual" for a Turkish-primary lead that
+    speaks English or wrote any English; else None."""
+    for t in texts:
+        if t and (r := lang_request(t)):
+            return r
+    if not _is_lang(persona_lang, "tr"):
+        return None
+    langs = [also_speaks] if isinstance(also_speaks, str) else (also_speaks or [])
+    if any(_is_lang(x, "en") for x in langs) or any(t and has_english(t) for t in texts):
+        return BILINGUAL
+    return None
+
+
+def bilingual_ok(text: str, action_type: str) -> bool:
+    """Turkish part first, English part last, {{price}} in both or neither, and an offer asks exactly once."""
+    parts = [p for p in text.split("\n\n") if _classify(p)]  # a signature like "Best regards,\nTeam" is no part
+    # the English part by words only: a name like Haliç or Gökhan must not make it Turkish
+    return (len(parts) >= 2 and _classify(parts[0]) == "tr"
+            and len(_EN.findall(parts[-1])) > len(_TR.findall(parts[-1]))
+            and parts[0].count("{{price}}") == parts[-1].count("{{price}}") and text.count("{{price}}") % 2 == 0
+            and (action_type != "offer" or sum(text.count(m) for m in QUESTION_MARKS) == 1))
+
 
 def pick_lang(lead_ctx: dict, lang: str) -> str:
     """The lead's dominant language when the loop supplied one, else the last incoming message, else the default."""
@@ -137,8 +224,11 @@ async def write_message(llm: LLM, goal: str, action_type: str, lead_ctx: dict, c
     # a code-switching customer is answered the same way (open scenario sc_08 checks both languages are used)
     if lang == "mixed":
         language = MIXED_INSTRUCTION
-    else:
-        language = "Turkish and English mixed, as the customer writes" if is_mixed(lead_ctx.get("last_message") or "") else lang
+    elif lang == BILINGUAL:
+        language = BILINGUAL_INSTRUCTION
+    else:  # a dominant_lang may be an explicit request, which a code-switching last line must not override
+        language = ("Turkish and English mixed, as the customer writes"
+                    if not lead_ctx.get("dominant_lang") and is_mixed(lead_ctx.get("last_message") or "") else lang)
     user = f"action_type: {action_type}\ngoal: {goal}\nchannel: {channel}\nlanguage: {language}\nlead_context: {lead_ctx}"
     try:
         system = SYSTEM + (FAST_REPLY_RULES if goal.startswith("fast_reply")

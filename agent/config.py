@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     BUDGET_TIER: bool = False  # design 2026-11-29 butce-katman, only with FAST_REPLY
     TRUST_NUDGE: bool = False  # design 2026-11-29 daha-cok-satis
     BUDGET_WINBACK: bool = False  # design 2026-11-29 daha-cok-satis
+    BILINGUAL_MODE: bool = False  # design 2026-11-29 skor-kaldiraclari
 
 
 @lru_cache

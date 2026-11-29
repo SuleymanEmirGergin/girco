@@ -6,8 +6,13 @@ from pydantic import BaseModel
 
 from agent.llm.provider import LLM, Abstain, BudgetExceeded
 from agent.llm.templates import fallback_message
-from agent.llm.write import with_facts
+from agent.llm.write import BILINGUAL, with_facts
 from agent.twin.beliefs import ATTRS
+
+VOICE_BILINGUAL_INSTRUCTION = (
+    "Turkish and English: say the turn in Turkish in one or two short sentences, then the same content in English "
+    "in one or two short sentences; never mix the two languages inside a sentence; if the price comes up say "
+    "{{price}} once in each language; ask whether they want to buy at most once, in the Turkish part only")
 
 SYSTEM = (
     "You are a polite phone agent selling a startup event ticket. Reply with the next short spoken utterance. "
@@ -36,7 +41,7 @@ def _fallback(lang: str, transcript: list[dict], goal: str | None) -> CallStep:
 
 
 async def call_step(llm: LLM, transcript: list[dict], lead_ctx: dict, lang: str, facts: str = "") -> CallStep:
-    user = f"language: {lang}\nlead_context: {lead_ctx}\ntranscript: {transcript}"
+    user = f"language: {VOICE_BILINGUAL_INSTRUCTION if lang == BILINGUAL else lang}\nlead_context: {lead_ctx}\ntranscript: {transcript}"
     try:
         out = await llm.parse("call", "mid", with_facts(SYSTEM, facts), user, CallStep, lead_id=lead_ctx.get("lead_id"), max_out=500)
     except (BudgetExceeded, Abstain):

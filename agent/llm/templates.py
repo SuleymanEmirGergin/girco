@@ -115,9 +115,15 @@ def _kind(goal: str) -> str:
     return "follow_up"
 
 
+# the bilingual offer asks to buy once, in the Turkish part (design skor-kaldiraclari 1.4)
+_OFFER_EN_NO_ASK = "Hi, we have a ticket offer for you: {{price}}. To go ahead, replying 'yes' is enough."
+
+
 def fallback_message(goal: str, channel: str, lang: str) -> str:
-    if lang == "mixed":  # bilingual thread: the complete Turkish text, then the complete English one
-        return f"{fallback_message(goal, channel, 'tr')}\n\n{fallback_message(goal, channel, 'en')}"
+    if lang in ("mixed", "bilingual"):  # bilingual thread: the complete Turkish text, then the complete English one
+        en = (_OFFER_EN_NO_ASK if lang == "bilingual" and _kind(goal) == "offer"
+              else fallback_message(goal, channel, "en"))
+        return f"{fallback_message(goal, channel, 'tr')}\n\n{en}"
     i = 0 if lang == "tr" else 1
     k = _kind(goal)
     tpl = _T[k][i]
